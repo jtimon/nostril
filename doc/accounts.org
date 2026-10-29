@@ -4,6 +4,13 @@
 
 ** Create and select an account
 
+On first launch, Nostril creates its selected configuration directory and
+=init.til= if missing. The starter explains the path, executable Til =init()=
+contract, relative helper imports, account selection and relay configuration,
+with commented examples. Its active body is a no-op; examples do not connect
+to a relay or select an account until enabled. Edit that file and restart to
+apply settings. The same starter is provided in =defaults/init.til=.
+
 After building, launch =./bin/nostril-gui=, open =Account:=, then =New account=.
 Enter a local name and click =Create= or press Enter. Nostril generates a fresh
 keypair, saves it in the selected configuration directory, registers the name
@@ -30,12 +37,12 @@ The command-line key-generation/configuration route remains available:
 
 #+begin_src sh
 ./bin/nostril-gui --create-account
-cp defaults/init.til "${XDG_CONFIG_HOME:-$HOME/.config}/nostril/init.til"
 #+end_src
 
 The first command creates a fresh keypair and prints only its 64-character
-lowercase public key. Edit the copied init file and use that public key. Nostril
-supplies the application API; no generated binding import is needed:
+lowercase public key, creating the starter init if missing. Edit that init file
+and use that public key. Nostril supplies the application API; no generated
+binding import is needed:
 
 #+begin_src til
 mode lib
@@ -58,9 +65,10 @@ An empty configured relay keeps the GUI local-only. =--version= bypasses init.
 The host selects exactly one configuration directory: =$XDG_CONFIG_HOME/nostril=
 when =XDG_CONFIG_HOME= is absolute, otherwise =$HOME/.config/nostril=. Relative
 XDG roots are ignored, following Tiled. Only =init.til= in that directory is
-loaded. A missing file does not trigger a fallback search; an invalid file stops
-startup. There is no current-directory or legacy =~/.nostril/init.til= search.
-The shell example above assumes XDG_CONFIG_HOME is unset or absolute.
+loaded. A missing file is initialized at that selected location rather than
+triggering a fallback search; an existing invalid or empty file stops startup
+and is not repaired or overwritten. There is no current-directory or legacy
+=~/.nostril/init.til= search. =--version= bypasses first-run initialization.
 
 Without init or catalog registrations the GUI retains an explicitly labelled,
 session-only ephemeral identity; it never discovers identities by scanning key
@@ -204,6 +212,19 @@ The shared parent (normally =~/.config=) need not be owner-only.
 The store rejects symlinks at account directory/file boundaries and nonregular
 files. This implementation targets the project's existing Linux/POSIX build.
 
+First-run initialization creates the application directory with mode 0700 and
+the starter file with mode 0600. The default text is embedded by the build, so
+creating it needs neither a template checkout path nor a compiler subprocess.
+The native store writes and syncs a private temporary file, then publishes it
+with an atomic no-replace link. An existing path, including one created by a
+concurrent first launch/editor, wins without any content or mode changes. Failed
+publication cleans up its temporary file and reports the error. The surrounding
+directory is synced; a sync failure after publication can leave the complete
+starter visible even though initialization reports failure. The surrounding
+shared parent (normally =~/.config=) can be created if absent. If neither HOME
+nor a valid XDG root is available, the empty configuration root retains ephemeral
+mode without writing elsewhere.
+
 The versioned catalog starts with =nostril-accounts-v1= and contains one
 =<hex-key><TAB><local-name>= row per named GUI account, with a final newline.
 It holds public metadata only, with at most 256 entries, and is owner-only like
@@ -260,6 +281,11 @@ init, owned error or empty) and =nostril_account_create_named(root, name)=
 locks and secret storage. =AccountFeed.create_account= invokes creation, then
 the existing validated switch. GUI code receives no secret and never writes
 the catalog or init. Text validation reuses the protocol layer's UTF-8 validator.
+
+=nostril_prepare_config(root)= initializes the directory/starter before init is
+loaded, and before the bare key-generation command. It returns an owned error or
+empty on success. The shared library owns the embedded default and invokes the
+POSIX no-replace publisher; the GUI does not write executable configuration.
 
 Petname edits use =nostril_account_set_petname(pubkey, name)=, returning an owned
 diagnostic or empty on success. It locks and rereads the latest signed list,

@@ -53,8 +53,11 @@ startup_library := proc(opt: Str) {
     sdk := format(prefix, "/lib/til")
     if !File.is_file(format(sdk, "/src/std/tilvm.til")) { panic("installed Til SDK not found: ", sdk) }
     root := get_cwd_str().replace("\\", "\\\\").replace("\"", "\\\"")
+    template := File.readfile("defaults/init.til")
+    embedded := template.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
     File.writefile("gen/nostril_runtime.til", format("mode lib\nNOSTRIL_SDK := \"",
-        sdk.replace("\\", "\\\\").replace("\"", "\\\""), "\"\nNOSTRIL_API_BASE := \"", root, "/gen\"\n"))
+        sdk.replace("\\", "\\\\").replace("\"", "\\\""), "\"\nNOSTRIL_API_BASE := \"", root,
+        "/gen\"\nNOSTRIL_DEFAULT_INIT := \"", embedded, "\"\n"))
     Cmd.new("til", "build", "--cpu=baseline", "--usize=64", opt,
         "-c", "gen/nostril_startup.c", "lib/accounts/nostril_startup.til").run_checked()
     mut binding := format("mode lib\nlink(\"", root, "/gen/lib/libnostril_startup.so\")\n")
@@ -74,7 +77,7 @@ startup_library := proc(opt: Str) {
         binding = format(binding, "til_nostril_x5fstartup__", name, " := ext_proc() returns shallow Str {}\n",
             name, " := proc() returns Str { return til_nostril_x5fstartup__", name, "() }\n")
     }
-    for name : Str in array(Str, "nostril_config_apply", "nostril_account_create", "nostril_accounts_load") {
+    for name : Str in array(Str, "nostril_config_apply", "nostril_account_create", "nostril_accounts_load", "nostril_prepare_config") {
         binding = format(binding, "til_nostril_x5fstartup__", name, " := ext_proc(root: Str) returns shallow Str {}\n",
             name, " := proc(root: Str) returns Str { return til_nostril_x5fstartup__", name, "(root) }\n")
     }
@@ -100,7 +103,6 @@ startup_library := proc(opt: Str) {
         "til_nostril_x5fstartup__nostril_account_follow := ext_proc(pubkey: Str, shallow remove: Bool) returns shallow Str {}\n",
         "nostril_account_follow := proc(pubkey: Str, remove: Bool) returns Str { return til_nostril_x5fstartup__nostril_account_follow(pubkey, remove) }\n")
     File.writefile("gen/nostril_startup_api.til", binding)
-    template := File.readfile("defaults/init.til")
     File.writefile("gen/nostril_init.til", template)
 }
 

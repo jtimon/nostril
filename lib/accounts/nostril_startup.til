@@ -3,6 +3,7 @@ import("../nostril/event")
 import("../nostril/nip19")
 import("std/sys")
 import("std/file")
+import("../../gen/nostril_runtime")
 link_c("store.c")
 
 nostril_store_directory := ext_proc(path: I8, shallow create: Bool) returns shallow I32 {}
@@ -10,6 +11,7 @@ nostril_store_lock := ext_proc(path: I8, mut error: I32) returns ref Dynamic {}
 nostril_store_unlock := ext_proc(handle: Dynamic) {}
 nostril_store_read := ext_proc(handle: Dynamic, name: I8, mut error: I32) returns Str {}
 nostril_store_write := ext_proc(handle: Dynamic, name: I8, bytes: Str, shallow exclusive: Bool) returns shallow I32 {}
+nostril_store_init := ext_proc(root: I8, bytes: Str) returns shallow I32 {}
 
 priv AccountSpec := struct { name : Str = ""; pubkey : Str = "" }
 priv mut accounts := Vec(AccountSpec).new()
@@ -86,16 +88,34 @@ priv storage_error := func(operation: Str, error: I32) returns Str {
     return format(operation, " failed (storage error ", error.to_str(), ")")
 }
 
-priv account_tree := proc(root: Str, pubkey: Str, create: Bool) returns Str {
+priv config_directory := proc(root: Str, create: Bool) returns Str {
     if root.len() == 0 { return "persistent accounts need an absolute XDG_CONFIG_HOME or HOME" }
     // The shared XDG parent may not exist yet and need not be owner-only.
-    // The application directory and account subtree are checked below.
+    // The application directory is private; callers validate account subtrees.
     slash := root.rfind("/")
     if create && slash > 0 {
         error := mkdir_p(root.substr(0, slash.to_usize()))
         if error != 0 { return storage_error("configuration parent directory", error) }
     }
-    for path : Str in array(Str, root, format(root, "/accounts"), format(root, "/accounts/", pubkey)) {
+    error := nostril_store_directory(root.c_str, create)
+    if error != 0 { return storage_error("configuration directory (must be owner-only)", error) }
+    return ""
+}
+
+/// Install the embedded, commented no-op starter only if init.til is absent.
+nostril_prepare_config := proc(root: Str) returns Str {
+    if root.len() == 0 { return "" }
+    error := config_directory(root, true)
+    if error.len() > 0 { return error }
+    code := nostril_store_init(root.c_str, NOSTRIL_DEFAULT_INIT)
+    if code != 0 { return storage_error("create starter init.til", code) }
+    return ""
+}
+
+priv account_tree := proc(root: Str, pubkey: Str, create: Bool) returns Str {
+    failure := config_directory(root, create)
+    if failure.len() > 0 { return failure }
+    for path : Str in array(Str, format(root, "/accounts"), format(root, "/accounts/", pubkey)) {
         value := path.clone()
         error := nostril_store_directory(value.c_str, create)
         if error != 0 { return storage_error("account directory (must be owner-only)", error) }
@@ -104,6 +124,8 @@ priv account_tree := proc(root: Str, pubkey: Str, create: Bool) returns Str {
 }
 
 nostril_account_create := proc(root: Str) returns Str {
+    failure := nostril_prepare_config(root)
+    if failure.len() > 0 { return failure }
     secret := nostril_generate_secret_key()
     pubkey := nostril_pubkey(secret)
     error := account_tree(root, pubkey, true)
@@ -187,16 +209,11 @@ nostril_account_create_named := proc(root: Str, name: Str) returns Str {
     for account : AccountSpec in accounts { if account.name == name { return "An account with this local name already exists." } }
     // Create/check only the shared private directory before taking its lock.
     if root.len() == 0 { return "persistent accounts need an absolute XDG_CONFIG_HOME or HOME" }
-    slash := root.rfind("/")
-    if slash > 0 {
-        code := mkdir_p(root.substr(0, slash.to_usize()))
-        if code != 0 { return storage_error("configuration parent directory", code) }
-    }
+    failure := config_directory(root, true)
+    if failure.len() > 0 { return failure }
     directory := format(root, "/accounts")
-    for path : Str in array(Str, root, directory) {
-        error := nostril_store_directory(path.c_str, true)
-        if error != 0 { return storage_error("account catalog directory (must be owner-only)", error) }
-    }
+    directory_error := nostril_store_directory(directory.c_str, true)
+    if directory_error != 0 { return storage_error("account catalog directory (must be owner-only)", directory_error) }
     mut code : I32 = 0
     ref handle : Dynamic = nostril_store_lock(directory.c_str, code)
     if handle.is_null() { return storage_error("account catalog lock", code) }

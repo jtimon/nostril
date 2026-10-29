@@ -114,7 +114,7 @@ main := proc(args: ..Str) {
     second_output := create_second.out()
     second := second_output.trim().clone()
     template := File.readfile("gen/nostril_init.til")
-    configured := template.replace("nostril_config_relay(\"\")", format(
+    configured := template.replace("noop_proc()", format(
         "nostril_config_relay(\"\")\nnostril_config_account(\"gui-test\", \"", pubkey,
         "\")\nnostril_config_account(\"second\", \"", second,
         "\")\nnostril_config_select(\"gui-test\")"))
@@ -332,6 +332,7 @@ main := proc(args: ..Str) {
     assert(File.readfile(catalog_path) == catalog && File.readfile(second_path) == second_follows)
     key(display, 0xff1b)
     if restarted.wait() != 0 { panic("restarted GUI failed: ", restarted.out(), restarted.err()) }
+    assert(File.readfile(format(home, "/.config/nostril/init.til")) == template)
     XCloseDisplay(display)
     File.remove_tree(home)
     println("GUI Unicode/grapheme editing, sending, identity controls and account creation/restart passed")

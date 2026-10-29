@@ -1,0 +1,43 @@
+# priority: medium
+# category: features
+** FIXED #12 Create a commented no-op configuration on first launch
+
+Resolution: startup creates the selected XDG application directory and missing
+init.til before loading it; the bare key-generation command does the same. The
+starter explains the config path, mode lib/init execution, helper imports,
+GUI-created account selection and optional registration/relay settings using
+commented examples. Its active init is a no-op, retaining local-only defaults.
+The build embeds defaults/init.til in the shared account owner, avoiding runtime
+template/compiler dependencies or user-config imports of generated paths.
+
+The native POSIX store publishes a fully written/synced 0600 temporary file
+through an atomic no-replace link, then removes the temporary and syncs the
+directory. Existing paths win intact, including a concurrent creator/editor's
+file. Existing directories/modes/content are not replaced or repaired. Startup
+loads the selected path after preparation so invalid/empty/non-file config
+reports an error rather than being silently skipped. Application directories
+retain owner-only checks; the shared parent may be created when missing.
+
+Verification using the compiler recorded in [[file:../../doc/til-dependency.org][the generated dependency record]]:
+- =./make.til=: full library/CLI/relay/GUI build passed with existing OpenSSL
+  staging through CMAKE_PREFIX_PATH and CPATH.
+- =./make.til test=: 24/24 interpreted and 24/24 compiled tests. Model checks
+  cover fresh creation, exact starter content/no-op behavior, repeated startup,
+  missing init alongside existing accounts, preservation of edited/empty/invalid
+  files and modes, non-file paths and unwritable directories. Concurrent first
+  launches produce one complete starter without leftover staging files; XDG
+  selection/no legacy fallback and --version's no-write behavior are checked.
+- ASan compiled test host: 24/24 passed with leak detection enabled. Native
+  dependencies were normal builds, not separately instrumented vendors.
+- The real X11 GUI check passed with an ASan host, including recreation of the
+  starter and loading an existing catalog account after restart, alongside
+  Unicode, sending, npub, follows, petnames and account creation checks. GUI leak
+  detection was disabled for the documented Mesa/GLX baseline leak.
+- =git diff --check= and issue-summary generation passed. All execution used
+  private checkout test directories; no personal HOME files were inspected.
+
+Nostril should create its selected XDG directory (default ~/.config/nostril)
+and a starter init.til when absent, following Tiled's first-run config pattern.
+Explain paths, execution, accounts and relays with commented examples; apply no
+settings by default. Preserve existing files and concurrent first-run changes.
+Verify entirely in checkout-private directories; do not inspect personal HOME.

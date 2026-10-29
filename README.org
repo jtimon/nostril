@@ -22,7 +22,11 @@ From the repository root:
 ./bin/nostril-gui
 #+end_src
 
-Without saved accounts or configuration the GUI creates an ephemeral keypair from
+On first launch, Nostril creates =~/.config/nostril/init.til= (or the selected
+XDG location) with explanatory comments and disabled configuration examples.
+Its active init is a no-op; existing config files are preserved.
+
+With no saved accounts or enabled settings, the GUI creates an ephemeral keypair from
 OS entropy and stays local-only. Use =Account: → New account= to create a named,
 persistent identity directly in the GUI. Type into the composer and press Enter
 or =Send= to create a signed NIP-01 kind-1 event. For a stable identity and a

@@ -125,3 +125,41 @@ int32_t nostril_store_write(void *handle, const char *name, const Str *bytes, Bo
     if (!error && fsync(store->directory)) error = errno;
     return error;
 }
+
+/* Publish a complete first-run init without ever replacing an existing path.
+ * linkat is the atomic no-replace step; a concurrent creator/editor wins intact.
+ * This file is public configuration, but new files use the store's private mode.
+ */
+int32_t nostril_store_init(const char *root, const Str *bytes) {
+    int directory = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 0) return errno;
+    int error = private_object(directory, 1);
+    struct stat st;
+    if (!error && fstatat(directory, "init.til", &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        close(directory);
+        return 0;
+    }
+    if (!error && errno != ENOENT) error = errno;
+    if (error) { close(directory); return error; }
+    if (bytes->count > 65536) { close(directory); return EFBIG; }
+    uint64_t nonce;
+    if (getrandom(&nonce, sizeof(nonce), 0) != sizeof(nonce)) { close(directory); return EIO; }
+    char temporary[64];
+    snprintf(temporary, sizeof(temporary), ".init-%016llx", (unsigned long long)nonce);
+    int fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) { error = errno; close(directory); return error; }
+    size_t at = 0;
+    while (at < bytes->count) {
+        ssize_t n = write(fd, bytes->c_str + at, bytes->count - at);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { error = n ? errno : EIO; break; }
+        at += (size_t)n;
+    }
+    if (!error && fsync(fd)) error = errno;
+    if (close(fd) && !error) error = errno;
+    if (!error && linkat(directory, temporary, directory, "init.til", 0) && errno != EEXIST) error = errno;
+    if (unlinkat(directory, temporary, 0) && !error) error = errno;
+    if (!error && fsync(directory)) error = errno;
+    close(directory);
+    return error;
+}
