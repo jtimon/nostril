@@ -3,6 +3,7 @@ mode cli
 import("std/sys")
 import("std/file")
 import("../gen/nostril_api")
+crypto := import("std/crypto")
 link("X11")
 link(":libXtst.so.6")
 
@@ -99,7 +100,7 @@ main := proc(args: ..Str) {
     if args.len() > 1 { panic("usage: gui_send [gui-binary]") }
     mut executable := "bin/nostril-gui"
     if args.len() == 1 { executable = args[0].clone() }
-    // Local-only: this test never publishes to a public relay.
+    // Independent loopback relay: this test never contacts a public relay.
     app := Cmd.new("timeout", "60", executable)
     home := format("tmp/gui-send-", process_id().to_str())
     mkdir_p(home)
@@ -113,9 +114,24 @@ main := proc(args: ..Str) {
     if create_second.run() != 0 { panic("could not create second GUI test account: ", create_second.out()) }
     second_output := create_second.out()
     second := second_output.trim().clone()
+    preview_file := format(home, "/relay-follows.json")
+    port_file := format(home, "/relay.port")
+    secret_file := File.readfile(format(home, "/.config/nostril/accounts/", pubkey, "/secret.key"))
+    secret := secret_file.trim().clone()
+    remote_tags := format("[[\"p\",\"", second, "\",\"\",\"relay_alice\"]]")
+    digest := crypto.sha256_str(format("[0,\"", pubkey, "\",1700008000,3,", remote_tags, ",\"\"]"))
+    signature := crypto.schnorr_sign(U256.from_hex(secret), digest, U256())!
+    File.writefile(preview_file, format("{\"id\":\"", digest.to_hex(), "\",\"pubkey\":\"", pubkey,
+        "\",\"created_at\":1700008000,\"kind\":3,\"tags\":", remote_tags, ",\"content\":\"\",\"sig\":\"", signature.to_hex(), "\"}"))
+    fixture := Cmd.new("timeout", "120", "python3", "test/follows_fixture.py", port_file, preview_file)
+    fixture.capture(); fixture_pid := fixture.start()
+    mut fixture_attempts : I64 = 0
+    while !File.exists(port_file) && fixture_attempts < 100 { sleep_ms(50); fixture_attempts++ }
+    assert(File.exists(port_file))
+    port := File.readfile(port_file)
     template := File.readfile("gen/nostril_init.til")
     configured := template.replace("noop_proc()", format(
-        "nostril_config_relay(\"\")\nnostril_config_account(\"gui-test\", \"", pubkey,
+        "nostril_config_relay(\"ws://127.0.0.1:", port, "/preview\")\nnostril_config_account(\"gui-test\", \"", pubkey,
         "\")\nnostril_config_account(\"second\", \"", second,
         "\")\nnostril_config_select(\"gui-test\")"))
     mkdir_p(format(home, "/.config/nostril"))
@@ -213,6 +229,19 @@ main := proc(args: ..Str) {
     assert(nostril_follows_valid(first_follows, pubkey) && first_follows.contains(second))
     assert(!first_follows.contains("npub") && !first_follows.contains("nostr:"))
     assert(nostril_follows_petname(first_follows, pubkey, second) == "alice")
+    ref local_row : Dynamic = XGetImage(display, window, 22, 158, 180, 24, 0xffffff, 2)
+    if local_row.is_null() { panic("could not capture local follow row") }
+    click(display, window, width.cast(I32) - 80, 139)
+    fixture_attempts = 0
+    while !File.exists(format(port_file, ".queried")) && fixture_attempts < 100 { sleep_ms(50); fixture_attempts++ }
+    assert(File.exists(format(port_file, ".queried")))
+    sleep_ms(300)
+    assert(!region_matches(display, window, 22, 158, local_row))
+    assert(File.readfile(first_path) == first_follows)
+    click(display, window, width.cast(I32) - 150, 24)
+    assert(region_matches(display, window, 22, 158, local_row))
+    assert(nostril_follows_petname(File.readfile(first_path), pubkey, second) == "alice")
+    XDestroyImage(local_row)
     click(display, window, width.cast(I32) - 150, 24)
     for character : I8 in "discard this draft" { key(display, character.cast(U8).cast(UPtr)) }
     assert(!composer_is_empty(display, window, height, empty))
@@ -334,6 +363,9 @@ main := proc(args: ..Str) {
     if restarted.wait() != 0 { panic("restarted GUI failed: ", restarted.out(), restarted.err()) }
     assert(File.readfile(format(home, "/.config/nostril/init.til")) == template)
     XCloseDisplay(display)
+    Cmd.new("kill", "-TERM", fixture_pid.to_str()).run_checked()
+    fixture_status := fixture.wait()
+    if fixture_status != 0 { panic("follow preview fixture failed: ", fixture.err()) }
     File.remove_tree(home)
-    println("GUI Unicode/grapheme editing, sending, identity controls and account creation/restart passed")
+    println("GUI Unicode, sending, follow preview, identity controls and account creation/restart passed")
 }

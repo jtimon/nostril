@@ -1,0 +1,50 @@
+mode lib
+import("../gen/nostril_api")
+
+FollowChange := struct {
+    change := ""
+    pubkey := ""
+    local_name := ""
+    remote_name := ""
+    flags := ""
+}
+
+// Owned, read-only UI snapshot. Relay names never enter the account's name map.
+FollowPreview := struct {
+    owner := ""
+    local_snapshot := ""
+    timestamp : I64 = 0
+    local_timestamp : I64 = -1
+    additions : I64 = 0
+    local_only : I64 = 0
+    names : I64 = 0
+    warnings : I64 = 0
+    rows := Vec(FollowChange).new()
+namespace:
+    clear := func(mut self: FollowPreview) {
+        self.owner = ""; self.local_snapshot = ""; self.timestamp = 0; self.local_timestamp = -1
+        self.additions = 0; self.local_only = 0; self.names = 0; self.warnings = 0
+        self.rows.clear()
+    }
+    rebuild := proc(mut self: FollowPreview, remote: Str, local: Str, owner: Str) {
+        self.clear()
+        if !nostril_follows_valid(remote, owner) { return }
+        if local.len() > 0 && !nostril_follows_valid(local, owner) { return }
+        self.owner = owner.clone()
+        self.local_snapshot = local.clone()
+        self.timestamp = nostril_event_created_at(remote)
+        if local.len() > 0 { self.local_timestamp = nostril_event_created_at(local) }
+        text := nostril_follows_preview(remote, local, owner)
+        for line : Str in text.split("\n") {
+            if line.len() == 0 { continue }
+            fields := line.split("\t")
+            assert(fields.len() == 5)
+            if fields[0] == "add" { self.additions++ }
+            if fields[0] == "local" { self.local_only++ }
+            if fields[0] == "name" { self.names++ }
+            if fields[4].len() > 0 { self.warnings++ }
+            self.rows.push(own FollowChange(change = fields[0].clone(), pubkey = fields[1].clone(),
+                local_name = fields[2].clone(), remote_name = fields[3].clone(), flags = fields[4].clone()))
+        }
+    }
+}

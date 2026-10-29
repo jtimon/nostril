@@ -112,6 +112,31 @@ Only the writable callback sends frames, with the required LWS_PRE headroom.
 Shutdown attempts NIP CLOSE if writable, then destroys the context without
 waiting for a peer; disconnect also releases relay subscriptions.
 
+*** Finite NIP-02 follow-list query
+
+=nostril_ws_fetch_follows(handle, owner, timeout_ms)= starts one finite query
+on the existing socket, independent of the =local= note subscription. Its
+=follows-N= ID increases on every explicit fetch. The wire filter is
+={"kinds":[3],"authors":[owner],"limit":1}=. Public-key syntax is checked before
+building the request. Default timeout in the host binding is 10000 ms; the
+native API accepts 100..30000 ms. A superseded query is closed before sending
+the next request; old-ID events/EOSE cannot complete the replacement query.
+
+The session owns one bounded candidate, validated as that owner's NIP-02 list.
+It chooses the newest valid candidate through EOSE and closes the query after
+completion. The result getter returns an owned JSON event only in =ready= state.
+=nostril_ws_follows_status= returns =idle/fetching/ready/empty= or an owned
+=error: ...= diagnostic. Empty means no verified list was returned without any
+attributable invalid events; a signed event with empty tags is still =ready=.
+Malformed/wrong-author/wrong-kind/oversized-list candidates never enter state.
+
+CLOSED, timeout or disconnect invalidate a partial result. Fetches are not
+automatically resumed across disconnect; the GUI can explicitly fetch again.
+The note connection still reconnects normally and note EOSE/OK are handled
+independently. Query writable work sends REQ/CLOSE without waiting for note
+history to finish. It never publishes a follow event or inserts kind-3 query
+data into the note queue. Destroying the handle releases all query state.
+
 Public =wss://= connections use certificate-chain and hostname verification and
 the system CA store. The library's optional CA-file argument exists for explicit
 trust configuration and local tests; the GUI uses system trust and exposes no

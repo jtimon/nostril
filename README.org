@@ -112,6 +112,8 @@ adds/removes follows for the active account and updates its feed immediately.
 future launches, without editing =init.til=.
 Use =Name= beside a follow to assign a per-account NIP-02 petname. Your names
 are the primary feed labels; public keys remain visible and can be copied.
+With a WebSocket relay configured, =Following → Fetch follows= previews its
+signed follow list and petname differences without changing local data.
 The =Copy npub= button copies your public identity. Follow input accepts hex,
 =npub=, =nprofile= and their =nostr:= URI forms, with NIP-19 checksum validation.
 Switching starts a fresh feed session and clears the draft and pending retries.

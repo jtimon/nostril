@@ -48,6 +48,16 @@ priv WsSession := struct {
     status : Str = "connecting"
     notice : Str = ""
     request : Str = WS_REQUEST
+    follows_generation : I64 = 0
+    follows_id := ""
+    follows_owner := ""
+    follows_pending := false
+    follows_sent := false
+    follows_close := ""
+    follows_deadline : U64 = 0
+    follows_status := "idle"
+    follows_result := ""
+    follows_invalid : I64 = 0
 }
 
 // A heap-owned field keeps callback userdata stable when the map grows.
@@ -63,7 +73,18 @@ priv mut next_handle : I64 = 1
 
 priv ws_now := proc() returns U64 { return lws_now_usecs() / 1000 }
 
+priv ws_follows_fail := func(mut session: WsSession, reason: Str) {
+    if session.follows_sent { session.follows_close = session.follows_id.clone() }
+    session.follows_pending = false
+    session.follows_sent = false
+    session.follows_result = ""
+    session.follows_status = format("error: ", reason)
+}
+
 priv ws_disconnected := proc(mut session: WsSession) {
+    if session.follows_status == "fetching" { ws_follows_fail(session, "disconnected before follow-list EOSE; fetch again") }
+    session.follows_close = ""
+    session.follows_sent = false
     session.connected = false
     session.connecting = false
     session.ready = false
@@ -84,7 +105,29 @@ priv ws_write_text := proc(mut session: WsSession, text: Str) returns Bool {
     return lws_write(session.connection, ptr_add(buffer.c_str, session.pre.to_uptr()), text.len(), 0) == text.len().to_i32()
 }
 
+priv ws_follows_message := proc(mut session: WsSession, message: Str) returns Bool {
+    if session.follows_status != "fetching" || !session.follows_sent { return false }
+    control := nostril_relay_control(message, session.follows_id)
+    if control == "eose" {
+        session.follows_close = session.follows_id.clone()
+        session.follows_sent = false
+        if session.follows_result.len() > 0 { session.follows_status = "ready" }
+        else if session.follows_invalid > 0 { ws_follows_fail(session, "relay returned no usable signed follow list") }
+        else { session.follows_status = "empty" }
+        return true
+    }
+    if control.starts_with("closed: ") { ws_follows_fail(session, control); return true }
+    if nostril_control_id(message, "EVENT") != session.follows_id { return false }
+    candidate := nostril_follows_from_relay(message, session.follows_owner)
+    if candidate.len() == 0 { session.follows_invalid++; return true }
+    if session.follows_result.len() == 0 || nostril_event_before(session.follows_result, candidate) {
+        session.follows_result = candidate.clone()
+    }
+    return true
+}
+
 priv ws_message := proc(mut session: WsSession, message: Str) returns Bool {
+    if ws_follows_message(session, message) { return true }
     control := nostril_relay_control(message, "local")
     if control == "eose" {
         if session.accepting && !session.ready {
@@ -178,6 +221,15 @@ ws_callback := proc(wsi: Dynamic, reason: I32, _user: Dynamic,
             session.subscribed = true
             session.accepting = true
             if nostril_subscription_limit(session.request) > 0 { session.status = "Loading recent notes..." }
+        } else if session.follows_close.len() > 0 {
+            if !ws_write_text(session, format("[\"CLOSE\",\"", session.follows_close, "\"]")) { return -1 }
+            session.follows_close = ""
+        } else if session.follows_pending {
+            request := format("[\"REQ\",\"", session.follows_id, "\",{\"kinds\":[3],\"authors\":[\"",
+                session.follows_owner, "\"],\"limit\":1}]")
+            if !ws_write_text(session, request) { return -1 }
+            session.follows_pending = false
+            session.follows_sent = true
         } else if session.ready {
             now := ws_now()
             for mut publication : WsPublication in session.publications {
@@ -215,6 +267,9 @@ nostril_ws_open := proc(url: Str, ca_file: Str) returns I64 {
 
 nostril_ws_poll := proc(handle: I64) {
     ref mut session : WsSession = sessions[handle].state
+    if session.follows_status == "fetching" && ws_now() >= session.follows_deadline {
+        ws_follows_fail(session, "follow-list query timed out before EOSE")
+    }
     if !session.connected && !session.connecting && ws_now() >= session.retry_at {
         session.connecting = true
         if ws_native_connect(session.native) != 0 {
@@ -223,6 +278,9 @@ nostril_ws_poll := proc(handle: I64) {
         }
     }
     ws_native_poll(session.native)
+    if session.connected && (session.follows_pending || session.follows_close.len() > 0) {
+        lws_callback_on_writable(session.connection)
+    }
     if session.connected && session.ready {
         now := ws_now()
         for publication : WsPublication in session.publications {
@@ -260,6 +318,34 @@ nostril_ws_subscribe := proc(handle: I64, request: Str) {
     session.notice = ""
     session.status = "subscribing"
     if session.connected { lws_callback_on_writable(session.connection) }
+}
+
+/// One finite NIP-02 query alongside the note subscription, on the same socket.
+/// Completion requires matching EOSE; partial/failed results are not exposed.
+nostril_ws_fetch_follows := proc(handle: I64, owner: Str, timeout_ms: U64) {
+    assert(nostril_key_encoding(owner) && timeout_ms >= 100 && timeout_ms <= 30000)
+    ref mut session : WsSession = sessions[handle].state
+    if session.follows_sent { session.follows_close = session.follows_id.clone() }
+    session.follows_generation++
+    session.follows_id = format("follows-", session.follows_generation.to_str())
+    session.follows_owner = owner.clone()
+    session.follows_pending = true
+    session.follows_sent = false
+    session.follows_result = ""
+    session.follows_invalid = 0
+    session.follows_status = "fetching"
+    session.follows_deadline = ws_now() + timeout_ms
+    if session.connected { lws_callback_on_writable(session.connection) }
+}
+
+nostril_ws_follows_status := func(handle: I64) returns Str {
+    ref session : WsSession = sessions[handle].state
+    return session.follows_status.clone()
+}
+nostril_ws_follows_result := func(handle: I64) returns Str {
+    ref session : WsSession = sessions[handle].state
+    if session.follows_status != "ready" { return "" }
+    return session.follows_result.clone()
 }
 
 nostril_ws_publication_status := func(handle: I64, id: Str) returns Str {

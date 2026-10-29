@@ -1,0 +1,51 @@
+# priority: medium
+# category: features
+** FIXED #13 Fetch and preview the active account's relay follow list
+
+Resolution: Following -> Fetch follows opens a read-only comparison against the
+configured WebSocket relay. It shows timestamps, remote/local-only keys, safe
+petname differences and ambiguity/local-name collision warnings. Fetch again
+uses a fresh ID; Back returns to local follows. Local files, author labels,
+subscriptions and petname assignments are not changed by a query. A successful
+account switch/create closes and clears query/preview state.
+
+The existing WebSocket session owns a separate finite kind-3/author/limit:1
+subscription alongside kind-1 notes. Candidates must pass full event and NIP-02
+validation; the newest through matching EOSE wins, with lowest ID on timestamp
+ties. Only one candidate is retained. EOSE closes the query; timeout (default
+10s), CLOSED, invalid-only responses and disconnect expose no partial result.
+Absent and signed-empty lists remain distinct. The local IPC harness is not a
+remote follow-list fetch backend. Merge/replacement/publication are later work.
+New primitive APIs, owned snapshots, internal diff schema and boundaries are
+documented in [[file:../../doc/accounts.org][accounts]] and [[file:../../doc/websocket.org][WebSocket transport]].
+
+Verification using the compiler in [[file:../../doc/til-dependency.org][the generated dependency record]]:
+- =./make.til=: full library/CLI/relay/GUI build passed with existing OpenSSL
+  staging supplied by CMAKE_PREFIX_PATH and CPATH.
+- =./make.til test=: 25/25 interpreted and 25/25 compiled tests. The independent
+  loopback fixture covers fragmented/multiple versions, ties, wrong author/kind/
+  signature/p-tag encodings, >512-tag lists, unrelated IDs, post-EOSE events,
+  refetch/stale IDs, empty versus signed-empty, rejection, timeout/wrong EOSE,
+  network loss and query CLOSE. Notes continue to publish and receive separately.
+- Controller tests verify byte-for-byte local-file preservation, unchanged
+  local petnames/follows, snapshot recomparison after a local edit, and clearing
+  on account switch with a request pending.
+- ASan test host: 25/25 passed with leak detection enabled. Initial leak checking
+  found the new timestamp getter returned a scalar field without releasing its
+  parsed record; copying the scalar to a local before return restores cleanup
+  (confirmed in generated C). Native dependencies were normal builds.
+- Real X11 GUI Fetch/Back against the loopback fixture passed, including request
+  delivery, changed preview pixels, restored local-label pixels and unchanged
+  signed follow files. Existing Unicode, sending, identity controls and account
+  creation/restart checks passed too. The check also passed with an ASan host
+  (detect_leaks=0 for the documented Mesa/GLX baseline leak).
+- =git diff --check= and issue-summary generation passed. No personal config or
+  public relay was used for verification.
+
+Add Fetch follows in Following for the configured WebSocket relay. Use a bounded
+NIP-02 kind-3 query on the existing connection, validate the author/signature/list,
+and choose the latest valid event through EOSE (lowest ID on timestamp ties).
+Preview remote-only/local-only follows and petname differences/ambiguities without
+writing local lists. Isolate query state from notes and account switches; report
+empty results, rejection, timeout and disconnect distinctly. Merge/publication
+remain subsequent work after this read-only preview workflow is verified.

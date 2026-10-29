@@ -2,6 +2,7 @@ mode lib
 import("../lib/modes/nostril_live")
 import("../gen/websocket_api")
 import("../gen/nostril_startup_api")
+import("follow_preview")
 
 // One active GUI feed. The host closes it before switching identities or exit.
 // Native handles are not copied into inactive-account snapshots.
@@ -15,6 +16,9 @@ AccountFeed := struct {
     feed := FeedClient()
     outbox := Vec(Publication).new()
     messages := Vec(Str).new()
+    follow_remote := ""
+    follow_checked := true
+    preview := FollowPreview()
 namespace:
     open := proc(mut self: AccountFeed, endpoint: Str) {
         self.endpoint = endpoint.clone()
@@ -39,6 +43,7 @@ namespace:
         }
         self.live = false; self.remote = false; self.websocket = 0
         self.outbox.clear(); self.messages.clear()
+        self.follow_remote = ""; self.follow_checked = true; self.preview.clear()
     }
     switch_account := proc(mut self: AccountFeed, root: Str, name: Str) returns Str {
         error := nostril_account_switch(root, name)
@@ -67,9 +72,30 @@ namespace:
         if error.len() == 0 { self.refresh() }
         return error
     }
+    fetch_follows := proc(mut self: AccountFeed) returns Str {
+        if !nostril_account_persistent() { return "Select a persistent account before fetching follows." }
+        if !self.remote { return "Configure a ws:// or wss:// relay to fetch follows." }
+        self.follow_remote = ""; self.follow_checked = false; self.preview.clear()
+        nostril_ws_fetch_follows(self.websocket, nostril_account_public_key())
+        return ""
+    }
+    follows_status := func(self: AccountFeed) returns Str {
+        if !self.remote { return "idle" }
+        return nostril_ws_follows_status(self.websocket)
+    }
     poll := proc(mut self: AccountFeed) {
         if self.remote {
             nostril_ws_poll(self.websocket)
+            if !self.follow_checked && nostril_ws_follows_status(self.websocket) != "fetching" {
+                self.follow_checked = true
+                self.follow_remote = nostril_ws_follows_result(self.websocket)
+            }
+            if self.follow_remote.len() > 0 {
+                local := nostril_account_follows_event()
+                if self.preview.owner.len() == 0 || self.preview.local_snapshot != local {
+                    self.preview.rebuild(self.follow_remote, local, nostril_account_public_key())
+                }
+            }
             mut budget : I64 = 32
             while budget > 0 {
                 message := nostril_ws_receive(self.websocket)

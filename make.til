@@ -73,7 +73,7 @@ startup_library := proc(opt: Str) {
         "til_nostril_x5fstartup__nostril_config_account := ext_proc(name: Str, pubkey: Str) {}\n",
         "nostril_config_account := proc(name: Str, pubkey: Str) { til_nostril_x5fstartup__nostril_config_account(name, pubkey) }\n")
     for name : Str in array(Str, "nostril_account_relay", "nostril_account_public_key", "nostril_account_name",
-            "nostril_account_follows", "nostril_account_subscription") {
+            "nostril_account_follows", "nostril_account_subscription", "nostril_account_follows_event") {
         binding = format(binding, "til_nostril_x5fstartup__", name, " := ext_proc() returns shallow Str {}\n",
             name, " := proc() returns Str { return til_nostril_x5fstartup__", name, "() }\n")
     }
@@ -164,6 +164,10 @@ select_api := proc() {
         "nostril_follows_valid := proc(event: Str, owner: Str) returns Bool { return til_nostril__nostril_follows_valid(event, owner) }\n",
         "til_nostril__nostril_follows_petname := ext_proc(event: Str, owner: Str, target: Str) returns shallow Str {}\n",
         "nostril_follows_petname := proc(event: Str, owner: Str, target: Str) returns Str { return til_nostril__nostril_follows_petname(event, owner, target) }\n",
+        "til_nostril__nostril_follows_preview := ext_proc(remote: Str, local: Str, owner: Str) returns shallow Str {}\n",
+        "nostril_follows_preview := proc(remote: Str, local: Str, owner: Str) returns Str { return til_nostril__nostril_follows_preview(remote, local, owner) }\n",
+        "til_nostril__nostril_event_created_at := ext_proc(event: Str) returns shallow I64 {}\n",
+        "nostril_event_created_at := proc(event: Str) returns I64 { return til_nostril__nostril_event_created_at(event) }\n",
         "til_nostril__nostril_subscription_limit := ext_func(request: Str) returns shallow I64 {}\n",
         "nostril_subscription_limit := func(request: Str) returns I64 { return til_nostril__nostril_subscription_limit(request) }\n",
         "til_nostril__nostril_subscription_filter_at := ext_func(request: Str, shallow index: I64) returns shallow Str {}\n",
@@ -236,6 +240,12 @@ build_ws_library := proc(opt: Str) {
         "nostril_ws_ready := proc(handle: I64) returns Bool { return til_nostril_x5fws__nostril_ws_ready(handle) }\n",
         "til_nostril_x5fws__nostril_ws_subscribe := ext_proc(shallow handle: I64, request: Str) {}\n",
         "nostril_ws_subscribe := proc(handle: I64, request: Str) { til_nostril_x5fws__nostril_ws_subscribe(handle, request) }\n",
+        "til_nostril_x5fws__nostril_ws_fetch_follows := ext_proc(shallow handle: I64, owner: Str, shallow timeout_ms: U64) {}\n",
+        "nostril_ws_fetch_follows := proc(handle: I64, owner: Str, timeout_ms: U64 = 10000) { til_nostril_x5fws__nostril_ws_fetch_follows(handle, owner, timeout_ms) }\n",
+        "til_nostril_x5fws__nostril_ws_follows_status := ext_func(shallow handle: I64) returns shallow Str {}\n",
+        "nostril_ws_follows_status := func(handle: I64) returns Str { return til_nostril_x5fws__nostril_ws_follows_status(handle) }\n",
+        "til_nostril_x5fws__nostril_ws_follows_result := ext_func(shallow handle: I64) returns shallow Str {}\n",
+        "nostril_ws_follows_result := func(handle: I64) returns Str { return til_nostril_x5fws__nostril_ws_follows_result(handle) }\n",
         "til_nostril_x5fws__nostril_ws_close := ext_proc(shallow handle: I64) {}\n",
         "nostril_ws_close := proc(handle: I64) { til_nostril_x5fws__nostril_ws_close(handle) }\n"))
 }

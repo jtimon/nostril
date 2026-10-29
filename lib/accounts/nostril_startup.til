@@ -22,6 +22,7 @@ priv mut active_secret := ""
 priv mut active_pubkey := ""
 priv mut active_name := ""
 priv mut active_follows := ""
+priv mut active_follows_event := ""
 priv mut active_petnames := Map(Str, Str).new()
 priv mut active_directory := ""
 
@@ -30,6 +31,7 @@ nostril_config_reset := proc() {
     accounts.clear(); selected = ""; relay = ""; config_error = ""
     active_secret = ""; active_pubkey = ""; active_name = ""; active_follows = ""; active_directory = ""
     active_petnames.clear()
+    active_follows_event = ""
 }
 
 nostril_config_account := proc(name: Str, pubkey: Str) {
@@ -51,6 +53,7 @@ nostril_account_public_key := proc() returns Str { noop_proc(); return active_pu
 nostril_account_name := proc() returns Str { noop_proc(); return active_name.clone() }
 nostril_account_persistent := proc() returns Bool { noop_proc(); return active_directory.len() > 0 }
 nostril_account_follows := proc() returns Str { noop_proc(); return active_follows.clone() }
+nostril_account_follows_event := proc() returns Str { noop_proc(); return active_follows_event.clone() }
 nostril_account_petname := proc(pubkey: Str) returns Str {
     noop_proc()
     if active_petnames.has(pubkey) { return active_petnames[pubkey].clone() }
@@ -256,6 +259,7 @@ nostril_config_apply := proc(root: Str) returns Str {
         active_pubkey = nostril_pubkey(active_secret)
         active_name = "ephemeral"
         active_follows = ""
+        active_follows_event = ""
         active_petnames.clear()
         active_directory = ""
         return ""
@@ -282,6 +286,7 @@ nostril_config_apply := proc(root: Str) returns Str {
     active_secret = secret.clone(); active_pubkey = pubkey.clone()
     active_name = selected.clone(); active_directory = directory.clone()
     active_follows = ""
+    active_follows_event = event.clone()
     if event.len() > 0 { active_follows = nostril_follows_keys(event, pubkey) }
     active_petnames = nostril_follows_petnames(event, pubkey)
     return ""
@@ -314,6 +319,7 @@ priv edit_follow := proc(pubkey: Str, remove: Bool, rename: Bool, name: Str) ret
     nostril_store_unlock(handle)
     if code != 0 { return storage_error("write follow list", code) }
     active_follows = nostril_follows_keys(event, active_pubkey)
+    active_follows_event = event.clone()
     active_petnames = nostril_follows_petnames(event, active_pubkey)
     return ""
 }

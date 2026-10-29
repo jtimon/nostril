@@ -95,6 +95,44 @@ Each account owns its own =follows.json=. GUI edits persist immediately, refresh
 the live subscription, and remove notes that no longer match. Other accounts'
 lists are not edited. The composer is inactive while either panel is open.
 
+*** Fetching a relay list for preview
+
+With a persistent account active and a =ws://= or =wss://= relay configured,
+open =Following= and click =Fetch follows=. The preview shows the relay list's
+timestamp, the currently loaded local list's timestamp, remote-only/local-only
+keys, petname differences and name warnings. Scroll long comparisons with the
+mouse wheel. =Fetch again= starts a new query; =Back= returns to local follows.
+
+This is a read-only comparison. It does not import/remove follows, assign relay
+petnames locally, rewrite configuration, or publish anything. A local edit made
+while the preview is retained recomputes the comparison against the loaded
+account snapshot. Changes from other processes still need the usual reload.
+Merge/replacement and follow-list publication are subsequent work.
+
+The query requests kind 3 by the active public key with =limit:1=, alongside the
+note subscription on the same WebSocket connection. It verifies the event ID,
+signature, author, kind and p-tag encodings, retaining the newest valid returned
+event until matching EOSE; timestamp ties select the lowest event ID, following
+NIP-01 replaceable-event ordering. The preview is the latest list this relay
+returned, not proof that no newer list exists elsewhere. Both local and remote
+lists retain the prototype's 512-p-tag limit and the transport's 64-KiB frame bound.
+
+Petnames from the relay are labelled separately from yours. Invalid or ambiguous
+remote names are flagged rather than displayed as trusted identity labels. A
+remote name bound to a different local key is also flagged. Missing/unusable
+names are shown as =(unnamed)= with warnings where appropriate; keys remain
+the basis of the comparison. Duplicate p tags are collapsed by key for preview,
+with conflicting aliases treated as ambiguous.
+
+The default query deadline is ten seconds. No event returned, a valid signed
+empty list, rejection, invalid-only responses, disconnect and timeout are distinct
+outcomes. Partial results before EOSE are not exposed, and a failed query does
+not become an empty list to adopt. Switching/creating accounts discards query
+and preview state. The local IPC harness and ephemeral accounts do not offer
+this fetch operation; choose a persistent account and WebSocket relay first.
+
+*** Headless follow edits
+
 The headless commands remain available, using the same startup selection:
 
 #+begin_src sh
@@ -249,8 +287,9 @@ GUI getters expose the name/public key, not that secret.
 Loading checks its signature, ID, kind, author, and p-tag encodings. Adding a
 follow appends it without duplicates; removing one retains unrelated tags and
 existing relay hints/petnames. Edits advance the event timestamp even if the
-clock has not advanced. Local changes are not automatically published to relays;
-NIP-02 import/synchronization remains a separate step.
+clock has not advanced. Local changes are not automatically published to relays.
+NIP-02 relay fetching is available as a read-only preview; import/merge and
+publication remain separate steps.
 
 All reads/edits lock the account directory's lock file. Follow edits reread the
 latest event while locked, write a new 0600 temporary file, fsync it, rename it
@@ -274,6 +313,22 @@ failure). The native owner retains registrations and validates before replacing
 active state; GUI code receives no secret keys. These are prototype APIs, not a
 new NIP or a stable external ABI. =src/account_feed.til= owns the active GUI
 transport handles, timeline and retry queue, with explicit open/close lifetime.
+
+The account owner also retains the loaded signed follow event, exposed as an
+owned copy by =nostril_account_follows_event()= (empty only for no stored event).
+It is updated alongside the keys/petnames only after validated load or successful
+edit; query results never replace it. =src/follow_preview.til= owns comparison
+rows and local-snapshot metadata, while =AccountFeed= owns the remote snapshot
+and clears it on account-session teardown.
+
+The protocol helpers =nostril_follows_from_relay= and =nostril_follows_preview=
+return owned strings after validation. Preview rows are an internal tab-separated
+schema: change (=add/local/name/same=), lowercase key, safe local name, safe remote
+name, and flags, with newline-delimited rows. Names are unambiguous ASCII aliases,
+so they cannot introduce row delimiters. Flags identify unusable local/remote
+names or conflicts with another local identity. This is a prototype library/UI
+interface, not a Nostr wire format. =nostril_event_created_at= returns a verified
+timestamp or -1 on invalid input, copying the scalar before parsed fields expire.
 
 The generated bridge exposes =nostril_accounts_load(root)= (merge catalog after
 init, owned error or empty) and =nostril_account_create_named(root, name)=
@@ -346,3 +401,8 @@ Petname coverage includes signed persistence, case-sensitive collisions, locked
 file reload, failed writes, alias clearing, per-account isolation, ambiguous
 import fallback and preservation of relay hints/extra fields. GUI checks exercise
 Name/Save/Clear and verify immediate author-label changes using captured pixels.
+The independent =test/follows_fixture.py= covers finite NIP-02 queries, invalid
+responses, version ordering, stale IDs, timeout/rejection/disconnect, isolation
+from notes and local files, and signed empty versus absent lists. The GUI uses
+that loopback fixture for a real Fetch/Back preview and verifies local names and
+files remain unchanged.

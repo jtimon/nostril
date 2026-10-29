@@ -855,6 +855,25 @@ nostril_follows_keys := proc(event: Str, owner: Str) returns Str {
     return out
 }
 
+/// Verified NIP-02 relay payload as owned event JSON; invalid input is empty.
+nostril_follows_from_relay := proc(message: Str, owner: Str) returns Str {
+    mut fields := NostrEventFields()
+    if !nostril_parse_relay_event(message, fields) || fields.kind != 3 ||
+            fields.pubkey != owner || !nostril_valid_fields(fields) { return "" }
+    mut keys := Vec(Str).new()
+    if follow_tags(fields.tags, keys, "", false).len() == 0 || keys.len() > 512 { return "" }
+    return format("{\"id\":", json_quote(fields.id), ",\"pubkey\":", json_quote(fields.pubkey),
+        ",\"created_at\":", fields.created_at.to_str(), ",\"kind\":3,\"tags\":", fields.tags,
+        ",\"content\":", json_quote(fields.content), ",\"sig\":", json_quote(fields.sig), "}")
+}
+
+nostril_event_created_at := proc(event: Str) returns I64 {
+    mut fields := NostrEventFields()
+    if !nostril_parse_complete_event(event, fields) || !nostril_valid_fields(fields) { return -1 }
+    timestamp : I64 = fields.created_at
+    return timestamp
+}
+
 /// Empty clears a petname; nonempty names follow NIP-02's resolution spelling.
 nostril_petname_valid := func(name: Str) returns Bool {
     if name.len() > 64 { return false }
@@ -922,6 +941,63 @@ nostril_follows_petname := proc(event: Str, owner: Str, target: Str) returns Str
     names := nostril_follows_petnames(event, owner)
     if names.has(target) { return names[target].clone() }
     return ""
+}
+
+/// Read-only diff rows: change<TAB>hex<TAB>local-name<TAB>remote-name<TAB>flags.
+/// Only validated, unambiguous ASCII names enter rows; unsafe/ambiguous names
+/// get flags instead. Empty local event means no stored list, never a read error.
+nostril_follows_preview := proc(remote: Str, local: Str, owner: Str) returns Str {
+    if !nostril_follows_valid(remote, owner) { return "" }
+    if local.len() > 0 && !nostril_follows_valid(local, owner) { return "" }
+    remote_names := nostril_follows_petnames(remote, owner)
+    local_names := nostril_follows_petnames(local, owner)
+    mut remote_keys := Set(Str).new(); mut local_keys := Set(Str).new()
+    remote_key_text := nostril_follows_keys(remote, owner)
+    local_key_text := nostril_follows_keys(local, owner)
+    for key : Str in remote_key_text.split("\n") { if key.len() > 0 { remote_keys.add(own key.clone()) } }
+    for key : Str in local_key_text.split("\n") { if key.len() > 0 { local_keys.add(own key.clone()) } }
+    mut remote_bad := Set(Str).new(); mut local_bad := Set(Str).new()
+    mut remote_fields := NostrEventFields(); mut local_fields := NostrEventFields()
+    nostril_parse_complete_event(remote, remote_fields)
+    for entry : FollowName in follow_names(remote_fields.tags) {
+        if entry.petname.len() > 0 && (!remote_names.has(entry.pubkey) || remote_names[entry.pubkey] != entry.petname) {
+            remote_bad.add(own entry.pubkey.clone())
+        }
+    }
+    if local.len() > 0 {
+        nostril_parse_complete_event(local, local_fields)
+        for entry : FollowName in follow_names(local_fields.tags) {
+            if entry.petname.len() > 0 && (!local_names.has(entry.pubkey) || local_names[entry.pubkey] != entry.petname) {
+                local_bad.add(own entry.pubkey.clone())
+            }
+        }
+    }
+    mut all := Vec(Str).new()
+    for key : Str in remote_keys { all.push(own key.clone()) }
+    for key : Str in local_keys { if !remote_keys.has(key) { all.push(own key.clone()) } }
+    mut out := ""
+    for key : Str in all {
+        mut local_name := ""; mut remote_name := ""
+        if local_names.has(key) { local_name = local_names[key].clone() }
+        if remote_names.has(key) { remote_name = remote_names[key].clone() }
+        mut change := "same"
+        if !local_keys.has(key) { change = "add" }
+        else if !remote_keys.has(key) { change = "local" }
+        else if local_name != remote_name { change = "name" }
+        mut flags := ""
+        if remote_bad.has(key) { flags = "remote-name-unusable " }
+        if local_bad.has(key) { flags = format(flags, "local-name-unusable ") }
+        // A valid remote alias can still collide with a DIFFERENT local key.
+        if remote_name.len() > 0 {
+            for local_key : Str in local_keys {
+                if local_key != key && local_names.has(local_key) && local_names[local_key] == remote_name {
+                    flags = format(flags, "name-conflicts-with-local ")
+                }
+            }
+        }
+        out = format(out, change, "\t", key, "\t", local_name, "\t", remote_name, "\t", flags, "\n")
+    }
+    return out
 }
 
 priv update_follow_event := proc(secret: Str, previous: Str, target: Str, remove: Bool,

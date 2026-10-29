@@ -166,6 +166,7 @@ main := proc(args: ..Str) {
         if panel > 0 && clicked && gui_hit(width - 180, 8, 60, 30) {
             if panel == 3 { panel = 2 }
             else if panel == 4 { panel = 1 }
+            else if panel == 5 { panel = 2 }
             else { panel = 0 }
             notice = ""
         }
@@ -255,6 +256,11 @@ main := proc(args: ..Str) {
             }
         }
         if panel == 2 {
+            if clicked && gui_hit(width - 152, 128, 140, 22) {
+                error := session.fetch_follows()
+                if error.len() > 0 { notice = error.clone() }
+                else { panel = 5; scroll = 0; notice = "" }
+            }
             if nostril_account_persistent() && (IsKeyPressed(257) ||
                     (clicked && gui_hit(width - 88, 88, 76, 36))) {
                 error := session.follow(follow_input.trim(), false)
@@ -309,6 +315,16 @@ main := proc(args: ..Str) {
                 composer = ""; composer_scalars = 0; follow_input = ""
                 editing_key = ""; petname_input = ""; account_input = ""
                 notice = ""; panel = 0; scroll = 0; timeline_scroll = 0
+            }
+        }
+        if panel == 5 {
+            mut maximum := session.preview.rows.len().to_i32() - (height - 234) / 60
+            if maximum < 0 { maximum = 0 }
+            if scroll > maximum { scroll = maximum }
+            if clicked && gui_hit(width - 152, 88, 140, 24) {
+                error := session.fetch_follows()
+                if error.len() > 0 { notice = error.clone() }
+                else { notice = ""; scroll = 0 }
             }
         }
         button_hover := gui_hit(button_x, field_y, button_w, field_h)
@@ -437,7 +453,10 @@ main := proc(args: ..Str) {
                 DrawText("Follow".c_str, width - 78, 99, 14, text)
                 mut hint := "Following for this account (saved locally)"
                 if !nostril_account_persistent() { hint = "Select a persistent account to manage follows." }
-                DrawText(hint.c_str, margin, 134, 12, muted)
+                visible_hint := gui_fitting_head(hint, content_w - 152, 12)
+                DrawText(visible_hint.c_str, margin, 134, 12, muted)
+                DrawRectangle(width - 152, 128, 140, 22, field)
+                DrawText("Fetch follows".c_str, width - 142, 132, 14, text)
                 follows := nostril_account_follows()
                 if follows.len() == 0 { DrawText("No follows yet.".c_str, margin, 164, 14, muted) }
                 mut row : I32 = 0
@@ -471,7 +490,7 @@ main := proc(args: ..Str) {
                 DrawRectangle(margin, 212, 96, 30, field)
                 DrawText("Clear name".c_str, margin + 8, 220, 13, text)
                 DrawText("Letters, digits, underscore; names are per account.".c_str, margin, 254, 12, muted)
-            } else {
+            } else if panel == 4 {
                 DrawText("Create a new account".c_str, margin, 92, 18, text)
                 DrawText("Local name (up to 64 UTF-8 bytes)".c_str, margin, 132, 13, muted)
                 DrawRectangle(margin, 156, width - 132, 36, field)
@@ -483,6 +502,56 @@ main := proc(args: ..Str) {
                 hint := gui_fitting_head("Creates a fresh keypair, saves it locally and switches to it.", content_w, 12)
                 DrawText(hint.c_str, margin, 212, 12, muted)
                 DrawText("This name stays on this device; it is not a public profile name.".c_str, margin, 238, 12, muted)
+            } else {
+                DrawText("Relay follows: preview only".c_str, margin, 92, 17, text)
+                DrawRectangle(width - 152, 88, 140, 24, field)
+                DrawText("Fetch again".c_str, width - 140, 94, 14, text)
+                DrawText("Local follows and petnames are not changed.".c_str, margin, 118, 12, muted)
+                state := session.follows_status()
+                mut explanation := "Fetching the active account's signed list..."
+                if state == "empty" { explanation = "No follow list returned by this relay." }
+                else if state.starts_with("error:") { explanation = gui_status_text(state) }
+                else if state == "ready" {
+                    mut local_time := "none"
+                    if session.preview.local_timestamp >= 0 { local_time = session.preview.local_timestamp.to_str() }
+                    explanation = format("Relay timestamp: ", session.preview.timestamp.to_str(), " | Local: ", local_time)
+                }
+                visible_state := gui_fitting_head(explanation, content_w, 12)
+                DrawText(visible_state.c_str, margin, 142, 12, muted)
+                if state == "ready" {
+                    summary := format(session.preview.additions.to_str(), " remote only | ", session.preview.local_only.to_str(),
+                        " local only | ", session.preview.names.to_str(), " name differences | ", session.preview.warnings.to_str(), " warnings")
+                    visible_summary := gui_fitting_head(summary, content_w, 12)
+                    DrawText(visible_summary.c_str, margin, 162, 12, muted)
+                }
+                if state == "ready" && session.preview.rows.len() == 0 {
+                    DrawText("The signed relay list is empty; local list is empty too.".c_str, margin, 194, 13, muted)
+                }
+                for index in 0..session.preview.rows.len() {
+                    row_y : I32 = 190 + (index.to_i32() - scroll) * 60
+                    if row_y < 190 || row_y + 56 > height - 44 { continue }
+                    ref row : FollowChange = session.preview.rows[index]
+                    mut label := "Same"
+                    if row.change == "add" { label = "Remote only" }
+                    else if row.change == "local" { label = "Local only" }
+                    else if row.change == "name" { label = "Name differs" }
+                    key_hint := format(row.pubkey.substr(0, 8), "...", row.pubkey.substr(56, 8))
+                    heading := format(label, " | ", key_hint)
+                    DrawText(heading.c_str, margin, row_y, 13, text)
+                    mut local_name := row.local_name.clone(); mut remote_name := row.remote_name.clone()
+                    if local_name.len() == 0 { local_name = "(unnamed)" }
+                    if remote_name.len() == 0 { remote_name = "(unnamed)" }
+                    names := format("Local: ", local_name, " | Relay: ", remote_name)
+                    visible_names := gui_fitting_head(names, content_w, 12)
+                    DrawText(visible_names.c_str, margin, row_y + 19, 12, muted)
+                    mut warning := ""
+                    if row.flags.contains("remote-name-unusable") { warning = "Relay name invalid or ambiguous. " }
+                    if row.flags.contains("local-name-unusable") { warning = format(warning, "Local name invalid or ambiguous. ") }
+                    if row.flags.contains("name-conflicts-with-local") { warning = format(warning, "Relay name belongs to another local identity.") }
+                    visible_flags := gui_fitting_head(warning, content_w, 11)
+                    DrawText(visible_flags.c_str, margin, row_y + 36, 11, muted)
+                    DrawRectangle(margin, row_y + 55, content_w, 1, border)
+                }
             }
             visible_notice := gui_fitting_head(notice, content_w, 12)
             DrawText(visible_notice.c_str, margin, height - 28, 12, muted)

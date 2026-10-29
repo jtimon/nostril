@@ -11,6 +11,155 @@ import("src/text_input")
 
 realpath_str := ext_proc(path: Str) returns Str {}
 
+follow_fixture_event := proc(secret: Str, tags: Str, timestamp: I64) returns Str {
+    owner := nostril_pubkey(secret)
+    digest := crypto.sha256_str(format("[0,\"", owner, "\",", timestamp.to_str(), ",3,", tags, ",\"\"]"))
+    signature := crypto.schnorr_sign(U256.from_hex(secret), digest, U256())!
+    return format("{\"id\":\"", digest.to_hex(), "\",\"pubkey\":\"", owner, "\",\"created_at\":", timestamp.to_str(),
+        ",\"kind\":3,\"tags\":", tags, ",\"content\":\"\",\"sig\":\"", signature.to_hex(), "\"}")
+}
+
+wait_follow_query := proc(handle: I64) returns Str {
+    deadline := nng_clock() + 5000
+    while nng_clock() < deadline {
+        nostril_ws_poll(handle)
+        state := nostril_ws_follows_status(handle)
+        if state != "fetching" { return state }
+        assert(nostril_ws_follows_result(handle) == "")
+        sleep_ms(5)
+    }
+    panic("follow query did not finish")
+    return ""
+}
+
+test_follow_preview := test() {
+    owner := nostril_pubkey(TEST_SECRET_KEY)
+    first := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000001")
+    second := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000002")
+    third := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000004")
+    local := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", first, "\",\"\",\"alice\"],[\"p\",\"", second, "\",\"\",\"bob\"]]"), 1700007000)
+    remote := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", first, "\",\"\",\"relay_alice\"],[\"p\",\"", third, "\",\"\",\"bob\"]]"), 1700007010)
+    mut preview := FollowPreview()
+    preview.rebuild(remote, local, owner)
+    assert(preview.owner == owner && preview.additions == 1 && preview.local_only == 1 && preview.names == 1 && preview.warnings == 1)
+    assert(preview.rows.len() == 3 && preview.local_snapshot == local)
+    ambiguous := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", first, "\",\"\",\"shared\"],[\"p\",\"", third, "\",\"\",\"shared\"]]"), 1700007011)
+    preview.rebuild(ambiguous, local, owner)
+    assert(preview.warnings == 2)
+    for row : FollowChange in preview.rows { if row.change != "local" { assert(row.remote_name == "" && row.flags.contains("remote-name-unusable")) } }
+    preview.rebuild(remote, "broken local snapshot", owner)
+    assert(preview.owner == "" && preview.rows.len() == 0)
+
+    prefix := format("tmp/follow-preview-", process_id().to_str())
+    port_file := format(prefix, ".port")
+    event_file := format(prefix, ".events")
+    if File.exists(port_file) { File.remove(port_file) }
+    tie := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", third, "\",\"\",\"tie\"]]"), 1700007010)
+    mut expected := remote.clone()
+    if nostril_event_before(remote, tie) { expected = tie.clone() }
+    future := follow_fixture_event(TEST_SECRET_KEY, "[]", 1700007999)
+    wrong_owner := follow_fixture_event("0000000000000000000000000000000000000000000000000000000000000001", "[]", 1700007998)
+    invalid_tags := follow_fixture_event(TEST_SECRET_KEY, "[[\"p\",\"short\"]]", 1700007997)
+    mut tags := "["
+    for index in 0..513 { if index > 0 { tags = format(tags, ",") }; tags = format(tags, "[\"p\",\"", first, "\"]") }
+    oversized_list := follow_fixture_event(TEST_SECRET_KEY, format(tags, "]"), 1700007996)
+    note := nostril_sign_text_note(TEST_SECRET_KEY, "notes remain separate", 1700007001)
+    File.writefile(event_file, format(local, "\n", remote, "\n", tie, "\n", replace_hex_digit(future, "\"sig\":\""), "\n",
+        wrong_owner, "\n", invalid_tags, "\n", oversized_list, "\n", note, "\n", future, "\n"))
+    fixture := Cmd.new("timeout", "90", "python3", "test/follows_fixture.py", port_file, event_file)
+    fixture.capture(); fixture_pid := fixture.start()
+    deadline := nng_clock() + 5000
+    while !File.exists(port_file) && nng_clock() < deadline { sleep_ms(10) }
+    assert(File.exists(port_file))
+    port := File.readfile(port_file)
+    for scenario : Str in array(Str, "preview", "empty", "invalid", "closed", "timeout", "wrong-eose", "disconnect", "stale") {
+        handle := nostril_ws_open(format("ws://127.0.0.1:", port, "/", scenario))
+        assert(ws_wait_ready(handle))
+        nostril_ws_fetch_follows(handle, owner, 1000)
+        if scenario == "stale" {
+            until := nng_clock() + 100
+            while nng_clock() < until { nostril_ws_poll(handle); sleep_ms(5) }
+            assert(nostril_ws_follows_result(handle) == "")
+            nostril_ws_fetch_follows(handle, owner, 1000)
+        }
+        state := wait_follow_query(handle)
+        if scenario == "preview" || scenario == "stale" {
+            assert(state == "ready")
+            result := nostril_ws_follows_result(handle)
+            assert(nostril_event_id(result) == nostril_event_id(expected))
+            assert(nostril_follows_valid(result, owner))
+            // Query data never leaks into the note queue; publication still works.
+            assert(nostril_ws_receive(handle) == "")
+            nostril_ws_publish(handle, note)
+            assert(ws_wait_publication(handle, nostril_event_id(note)) == "accepted")
+            assert(nostril_relay_event_id(nostril_ws_receive(handle)) == nostril_event_id(note))
+            assert(File.exists(format(port_file, ".closed")))
+        } else {
+            assert(nostril_ws_follows_result(handle) == "")
+            if scenario == "empty" { assert(state == "empty") }
+            else { assert(state.starts_with("error:")) }
+            if scenario == "closed" { assert(state.contains("restricted: fixture policy")) }
+            if scenario == "timeout" || scenario == "wrong-eose" { assert(state.contains("timed out")) }
+            if scenario == "disconnect" && !state.contains("disconnected") { panic("disconnect state: ", state, "; transport: ", nostril_ws_status(handle)) }
+        }
+        nostril_ws_close(handle)
+    }
+    // A valid signed empty list is a real result, distinct from no relay result.
+    File.writefile(event_file, future)
+    handle := nostril_ws_open(format("ws://127.0.0.1:", port, "/preview"))
+    assert(ws_wait_ready(handle))
+    nostril_ws_fetch_follows(handle, owner, 1000)
+    assert(wait_follow_query(handle) == "ready")
+    preview.rebuild(nostril_ws_follows_result(handle), local, owner)
+    assert(preview.local_only == 2 && preview.additions == 0)
+    nostril_ws_close(handle)
+    // Exercise the actual GUI controller against the fixture and real per-owner
+    // files. Previewing must not adopt remote follows or rename local identities.
+    root := format(prefix, "-account")
+    nostril_config_reset()
+    account := nostril_account_create(root)
+    other_account := nostril_account_create(root)
+    nostril_config_account("First", account); nostril_config_account("Second", other_account)
+    nostril_config_select("First")
+    assert(nostril_config_apply(root) == "")
+    assert(nostril_account_follow(other_account, false) == "")
+    assert(nostril_account_set_petname(other_account, "local_name") == "")
+    follows_path := format(root, "/accounts/", account, "/follows.json")
+    stored := File.readfile(follows_path)
+    secret_text := File.readfile(format(root, "/accounts/", account, "/secret.key"))
+    account_remote := follow_fixture_event(secret_text.trim(), format("[[\"p\",\"", other_account,
+        "\",\"\",\"relay_name\"],[\"p\",\"", third, "\",\"\",\"local_name\"]]"), 1700008100)
+    File.writefile(event_file, account_remote)
+    mut session := AccountFeed()
+    session.open(format("ws://127.0.0.1:", port, "/preview"))
+    assert(session.fetch_follows() == "")
+    session.send("while fetching follows")
+    controller_deadline := nng_clock() + 5000
+    while session.preview.owner.len() == 0 && nng_clock() < controller_deadline { session.poll(); sleep_ms(5) }
+    assert(session.preview.owner == account && session.preview.additions == 1 && session.preview.names == 1 && session.preview.warnings == 1)
+    assert(File.readfile(follows_path) == stored && nostril_account_follows_event() == stored)
+    assert(nostril_account_petname(other_account) == "local_name" && !nostril_account_follows().contains(third))
+    assert(session.messages.len() == 1)
+    // Renaming locally recomputes the comparison, without a new remote query.
+    assert(nostril_account_set_petname(other_account, "relay_name") == "")
+    session.poll()
+    assert(session.preview.names == 0 && session.preview.warnings == 0)
+    assert(session.fetch_follows() == "")
+    assert(session.switch_account(root, "Second") == "")
+    assert(session.preview.owner == "" && session.preview.rows.len() == 0 && session.follow_remote == "")
+    session.poll()
+    assert(session.follows_status() == "idle" && nostril_account_public_key() == other_account && nostril_account_follows() == "")
+    session.close()
+    nostril_config_reset()
+    File.remove_tree(root)
+    Cmd.new("kill", "-TERM", fixture_pid.to_str()).run_checked()
+    fixture_status := fixture.wait()
+    if fixture_status != 0 { panic("follow fixture exit ", fixture_status.to_str(), ": ", fixture.err()) }
+    for suffix : Str in array(Str, ".port", ".events", ".port.queried", ".port.closed") {
+        if File.exists(format(prefix, suffix)) { File.remove(format(prefix, suffix)) }
+    }
+}
+
 test_unicode_text := test() {
     // Application behavior using Til's Unicode 17 grapheme implementation.
     for cluster : Str in array(Str, "é", "👩‍💻", "🇺🇸", "👍🏽", "क्ष") {
@@ -469,7 +618,8 @@ test_websocket_transport := test() {
         nostril_ws_close(handle)
     }
     Cmd.new("kill", "-TERM", fixture_pid.to_str()).run_checked()
-    assert(fixture.wait() == 0)
+    fixture_status := fixture.wait()
+    if fixture_status != 0 { panic("WebSocket fixture exit ", fixture_status.to_str(), ": ", fixture.err()) }
     File.remove(ports_file)
     File.remove(event_file)
     File.remove(unfollowed_file)
