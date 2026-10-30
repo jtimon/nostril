@@ -5,6 +5,11 @@ import("account_feed")
 import("nostril_init")
 import("config_paths")
 import("text_input")
+link_c("window_input.c")
+
+nostril_input_install := ext_proc() returns shallow I32 {}
+nostril_input_take_paste := ext_proc() returns shallow I32 {}
+nostril_input_uninstall := ext_proc() {}
 
 gui_status_text := func(text: Str) returns Str {
     return text_status_prefix(text, 160)
@@ -130,6 +135,7 @@ main := proc(args: ..Str) {
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE.cast(U32))
     InitWindow(900, 640, "Nostril".c_str)
+    if nostril_input_install() == 0 { panic("could not install GUI input callbacks") }
     SetWindowMinSize(480, 320)
     SetTargetFPS(60)
 
@@ -193,7 +199,8 @@ main := proc(args: ..Str) {
             else if panel == 3 { petname_input = text_without_last_grapheme(petname_input) }
             else if panel == 4 { account_input = text_without_last_grapheme(account_input) }
         }
-        if (panel == 2 || panel == 3 || panel == 4) && (IsKeyDown(341) || IsKeyDown(345)) && IsKeyPressed(86) {
+        paste_requested := nostril_input_take_paste() != 0
+        if (panel == 2 || panel == 3 || panel == 4) && paste_requested {
             ref clipboard : I8 = GetClipboardText()
             if clipboard.is_null() { notice = "Clipboard has no text." }
             else {
@@ -574,6 +581,7 @@ main := proc(args: ..Str) {
         EndDrawing()
     }
 
+    nostril_input_uninstall()
     CloseWindow()
     session.close()
     nostril_config_reset()

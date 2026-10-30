@@ -1,0 +1,35 @@
+# priority: high
+# category: bugs
+** FIXED #16 Preserve Ctrl+V paste chords across GUI frames
+
+Resolution: a thin GLFW adapter chains raylib's existing keyboard callback and
+captures Ctrl+V press events with their modifier mask. Til consumes one bounded
+paste-request flag per frame, independent of current Control/V snapshot state.
+This also handles Control being pressed before Nostril gains focus. Native
+window lifetime is explicit: install after InitWindow, restore before CloseWindow;
+clipboard reading, public-key validation and text editing stay in their existing
+owners. The runtime does not invoke an external clipboard tool.
+
+Verification with the compiler in [[file:../../doc/til-dependency.org][the generated dependency record]]:
+- A slow Ctrl+V test using an external xclip owner passed before the change.
+- A rapid external-clipboard chord pressed/released within a frame reproduced
+  the missing paste: public-key field pixels did not change. The same regression
+  passes after event capture. A focus-transfer chord (Control pressed outside
+  Nostril, V inside it) also passes.
+- Real GUI checks verify the pasted npub becomes the correct hex follow,
+  surrounding whitespace is trimmed, and subsequent copy/paste, Unicode,
+  sending, account switching/creation and follow preview/merge still work.
+- =./make.til=: library and all clients built using existing OpenSSL staging
+  through CMAKE_PREFIX_PATH and CPATH.
+- =./make.til test=: 27/27 interpreted and 27/27 compiled tests passed.
+- The complete X11 GUI check also passed with an ASan host (detect_leaks=0 for
+  the documented Mesa/GLX baseline leak). Xvfb and xclip used only private test
+  state; no personal clipboard or configuration was read or changed.
+- =git diff --check= and issue-summary generation passed. Test/runtime
+  dependencies and adapter ownership are documented in build/architecture notes.
+
+Reported inability to paste a public key in Following using Ctrl+V. External
+clipboard copy/paste works with deliberately slow key events, but a fast chord
+pressed/released within one frame is missed by IsKeyDown/IsKeyPressed polling.
+Capture the shortcut with event-time modifiers, chaining raylib's callback, and
+verify real external clipboard delivery and normal GUI behavior.

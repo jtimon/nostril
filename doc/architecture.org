@@ -88,6 +88,17 @@ atomically replaced. Both transports
 receive the same self-plus-follows request and recheck that filter locally.
 See [[file:accounts.org][accounts and configuration]] for the API and storage contracts.
 
+GUI paste shortcuts use a thin GLFW adapter in =src/window_input.c=, following
+Tiled's callback-chaining pattern. It preserves raylib's key callback and
+captures Ctrl+V with event-time modifiers, rather than testing Control's current
+frame state after it may have been released. A single coalesced paste-request
+flag is consumed by Til each frame; inactive panels drain it without pasting.
+The Following, petname and account-name fields retain their existing clipboard
+validation. The GUI installs the adapter after InitWindow and restores the old
+callback before CloseWindow, on the same thread. It owns one live GLFW window;
+no Til closure, borrowed clipboard pointer or native window handle escapes into
+configuration code. Clipboard reading remains raylib/GLFW's native operation.
+
 NNG is the initial local transport and integration harness. It may remain a
 production IPC backend after remote transports are added. WebSocket, WebRTC,
 and other backends should carry the same protocol messages and use the same

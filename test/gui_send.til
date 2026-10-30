@@ -16,6 +16,8 @@ XTestFakeMotionEvent := ext_proc(display: Dynamic, shallow screen: I32, shallow 
 XTestFakeButtonEvent := ext_proc(display: Dynamic, shallow button: U32, shallow pressed: I32, shallow delay: UPtr) returns shallow I32 {}
 XFlush := ext_proc(display: Dynamic) returns shallow I32 {}
 XDefaultRootWindow := ext_proc(display: Dynamic) returns shallow UPtr {}
+XInternAtom := ext_proc(display: Dynamic, name: I8, shallow only_if_exists: I32) returns shallow UPtr {}
+XGetSelectionOwner := ext_proc(display: Dynamic, shallow selection: UPtr) returns shallow UPtr {}
 XGetGeometry := ext_proc(display: Dynamic, shallow window: UPtr, mut root: UPtr, mut x: I32, mut y: I32,
     mut width: U32, mut height: U32, mut border: U32, mut depth: U32) returns shallow I32 {}
 XTranslateCoordinates := ext_proc(display: Dynamic, shallow source: UPtr, shallow destination: UPtr,
@@ -87,6 +89,27 @@ click := proc(display: Dynamic, window: UPtr, x: I32, y: I32) {
 paste := proc(display: Dynamic) {
     control := XKeysymToKeycode(display, 0xffe3).cast(U32)
     XTestFakeKeyEvent(display, control, 1, 0); XFlush(display)
+    key(display, 'v')
+    XTestFakeKeyEvent(display, control, 0, 0); XFlush(display); sleep_ms(150)
+}
+
+paste_fast := proc(display: Dynamic) {
+    control := XKeysymToKeycode(display, 0xffe3).cast(U32)
+    letter := XKeysymToKeycode(display, 'v').cast(U32)
+    XTestFakeKeyEvent(display, control, 1, 0)
+    XTestFakeKeyEvent(display, letter, 1, 0)
+    XTestFakeKeyEvent(display, letter, 0, 0)
+    XTestFakeKeyEvent(display, control, 0, 0)
+    XFlush(display); sleep_ms(150)
+}
+
+paste_across_focus := proc(display: Dynamic, window: UPtr) {
+    control := XKeysymToKeycode(display, 0xffe3).cast(U32)
+    // Control was pressed in a different window; only the V event and its
+    // modifier mask reach Nostril after focus changes.
+    XSetInputFocus(display, XDefaultRootWindow(display), 1, 0); XFlush(display); sleep_ms(50)
+    XTestFakeKeyEvent(display, control, 1, 0); XFlush(display); sleep_ms(50)
+    XSetInputFocus(display, window, 1, 0); XFlush(display); sleep_ms(50)
     key(display, 'v')
     XTestFakeKeyEvent(display, control, 0, 0); XFlush(display); sleep_ms(150)
 }
@@ -215,11 +238,34 @@ main := proc(args: ..Str) {
     // Xvfb starts without a text selection. Paste must not dereference null.
     paste(display)
     second_identity := nostril_public_key_npub(second)
-    for character : I8 in second_identity { key(display, character.cast(U8).cast(UPtr)) }
+    clipboard_file := format(home, "/clipboard.txt")
+    File.writefile(clipboard_file, format(" \n", second_identity, "\n"))
+    clipboard := Cmd.new("timeout", "45", "xclip", "-selection", "clipboard", "-in", "-quiet", clipboard_file)
+    clipboard.capture()
+    atom := XInternAtom(display, "CLIPBOARD".c_str, 0)
+    previous_owner := XGetSelectionOwner(display, atom)
+    clipboard.start()
+    mut clipboard_attempts : I64 = 0
+    while XGetSelectionOwner(display, atom) == previous_owner && clipboard_attempts < 100 {
+        sleep_ms(20); clipboard_attempts++
+    }
+    assert(XGetSelectionOwner(display, atom) != previous_owner)
+    ref before_paste : Dynamic = XGetImage(display, window, 22, 94, 180, 24, 0xffffff, 2)
+    if before_paste.is_null() { panic("could not capture public-key field") }
+    paste_fast(display)
+    assert(!region_matches(display, window, 22, 94, before_paste))
+    XDestroyImage(before_paste)
     key(display, 0xff0d); sleep_ms(200)
+    ref before_focus_paste : Dynamic = XGetImage(display, window, 22, 94, 180, 24, 0xffffff, 2)
+    if before_focus_paste.is_null() { panic("could not capture cleared public-key field") }
+    paste_across_focus(display, window)
+    assert(!region_matches(display, window, 22, 94, before_focus_paste))
+    XDestroyImage(before_focus_paste)
+    key(display, 0xff0d); sleep_ms(150)
     // The follow-row copy control must yield a checksummed npub usable in the
     // same input without changing the protocol/storage key or duplicating it.
     click(display, window, width.cast(I32) - 190, 168)
+    if clipboard.wait() != 0 { panic("external clipboard fixture failed: ", clipboard.err()) }
     paste(display)
     key(display, 0xff0d); sleep_ms(150)
     click(display, window, width.cast(I32) - 126, 168)
