@@ -86,14 +86,24 @@ switching cannot recall them. The configured/CLI relay endpoint stays the same.
 ** Follow and unfollow
 
 In the GUI, open =Following= for the active account. Type or paste (Ctrl+V) a
-hex public key, NIP-19 =npub= or =nprofile= and click =Follow= or press Enter.
+hex public key, NIP-19 =npub= or =nprofile= and click =Add follow= or press Enter.
+This is an add-follow field, not a search box; the follow is saved immediately
+for the active account and the feed refreshes.
 NIP-21 =nostr:npub...= and =nostr:nprofile...= URIs are accepted too. Each
 listed key has an =Unfollow= button. Scroll long account/follow lists with the
-mouse wheel; =Back= returns to the feed. Ephemeral identities cannot save follows.
+mouse wheel; =Back= returns to the feed.
+
+With an ephemeral identity the primary action instead says =Create account=.
+Click it or press Enter to enter a local account name, then create the account.
+Nostril returns to Following with the pasted key still filled in; click
+=Add follow= to save it. Back from account setup also returns to Following and
+preserves the key without creating an account. Account creation does not itself
+add the pending follow. The normal Account -> New account workflow remains
+available independently.
 
 Each account owns its own =follows.json=. GUI edits persist immediately, refresh
 the live subscription, and remove notes that no longer match. Other accounts'
-lists are not edited. The composer is inactive while either panel is open.
+lists are not edited. The composer is inactive while management panels are open.
 
 *** Fetching a relay list for preview
 

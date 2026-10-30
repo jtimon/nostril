@@ -421,10 +421,58 @@ main := proc(args: ..Str) {
     key(display, 0xff1b)
     if restarted.wait() != 0 { panic("restarted GUI failed: ", restarted.out(), restarted.err()) }
     assert(File.readfile(format(home, "/.config/nostril/init.til")) == template)
-    XCloseDisplay(display)
     Cmd.new("kill", "-TERM", fixture_pid.to_str()).run_checked()
     fixture_status := fixture.wait()
     if fixture_status != 0 { panic("follow preview fixture failed: ", fixture.err()) }
+    // Fresh user: paste a key, create an account from Following, then save the
+    // follow without re-pasting. Cancelling setup must also preserve the key.
+    onboarding_home := format(home, "/onboarding")
+    onboarding := Cmd.new("timeout", "30", executable)
+    onboarding.env("HOME", onboarding_home).env("XDG_CONFIG_HOME", "").capture()
+    onboarding.start()
+    mut onboarding_window : UPtr = 0
+    attempts = 0
+    while onboarding_window == 0 && !onboarding.poll() && attempts < 100 {
+        onboarding_window = find_window(); sleep_ms(50); attempts++
+    }
+    if onboarding_window == 0 { panic("onboarding GUI did not start: ", onboarding.out(), onboarding.err()) }
+    XSetInputFocus(display, onboarding_window, 1, 0); XFlush(display); sleep_ms(150)
+    click(display, onboarding_window, width.cast(I32) - 60, 24)
+    onboarding_clipboard := Cmd.new("timeout", "30", "xclip", "-selection", "clipboard", "-in", "-quiet", clipboard_file)
+    onboarding_clipboard.capture()
+    onboarding_previous := XGetSelectionOwner(display, atom)
+    onboarding_clipboard.start()
+    clipboard_attempts = 0
+    while XGetSelectionOwner(display, atom) == onboarding_previous && clipboard_attempts < 100 { sleep_ms(20); clipboard_attempts++ }
+    assert(XGetSelectionOwner(display, atom) != onboarding_previous)
+    paste_fast(display); key(display, 0xff0d)
+    onboarding_root := format(onboarding_home, "/.config/nostril")
+    onboarding_catalog_path := format(onboarding_root, "/accounts/catalog.tsv")
+    assert(!File.exists(onboarding_catalog_path))
+    click(display, onboarding_window, width.cast(I32) - 150, 24)
+    click(display, onboarding_window, width.cast(I32) - 60, 105)
+    for character : I8 in "personal" { key(display, character.cast(U8).cast(UPtr)) }
+    key(display, 0xff0d); sleep_ms(150)
+    onboarding_catalog := File.readfile(onboarding_catalog_path)
+    onboarding_lines := onboarding_catalog.split("\n")
+    assert(onboarding_lines.len() == 3)
+    onboarding_fields := onboarding_lines[1].split("\t")
+    assert(onboarding_fields.len() == 2 && onboarding_fields[1] == "personal")
+    onboarding_key := onboarding_fields[0].clone()
+    assert(nostril_key_encoding(onboarding_key))
+    onboarding_follows_path := format(onboarding_root, "/accounts/", onboarding_key, "/follows.json")
+    assert(!File.exists(onboarding_follows_path))
+    click(display, onboarding_window, width.cast(I32) - 60, 105)
+    onboarding_follows := File.readfile(onboarding_follows_path)
+    assert(nostril_follows_valid(onboarding_follows, onboarding_key))
+    assert(onboarding_follows.contains(format("[\"p\",\"", second, "\"")))
+    assert(File.readfile(format(onboarding_root, "/init.til")) == template)
+    assert(File.readfile(second_path) == second_follows)
+    click(display, onboarding_window, width.cast(I32) - 60, 56)
+    if onboarding_clipboard.wait() != 0 { panic("onboarding clipboard failed: ", onboarding_clipboard.err()) }
+    key(display, 0xff1b)
+    if onboarding.wait() != 0 { panic("onboarding GUI failed: ", onboarding.out(), onboarding.err()) }
+    XCloseDisplay(display)
     File.remove_tree(home)
-    println("GUI Unicode, sending, follow preview/merge, identity controls and account creation/restart passed")
+    println("GUI Unicode, paste/add-follow onboarding, sending, merging and account restart passed")
 }

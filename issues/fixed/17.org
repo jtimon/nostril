@@ -1,0 +1,32 @@
+# priority: medium
+# category: features
+** FIXED #17 Make adding follows explicit and support account setup from Following
+
+Resolution: the public-key field is explicitly labelled as adding an identity,
+with Add follow and Ctrl+V/Enter guidance. Existing persistent-account addition
+still uses the validated NIP-19 follow API and refreshes the feed. An ephemeral
+session instead offers Create account. Setup returns to Following with the key
+retained, ready for an explicit Add follow; cancelling also preserves the key.
+The Enter that opens setup cannot also submit its empty name. Account-picker
+creation keeps its existing reset behavior. No search/network resolver was added.
+
+Verification with the compiler in [[file:../../doc/til-dependency.org][the dependency record]]:
+- =./make.til=: library/CLI/relay/GUI built with existing OpenSSL staging via
+  CMAKE_PREFIX_PATH and CPATH.
+- =./make.til test=: 27/27 interpreted and 27/27 compiled tests passed.
+- The real X11 GUI check now starts an additional fresh ephemeral session,
+  pastes a key from an external clipboard, opens/cancels/reopens account setup,
+  creates a named account and saves the retained key with Add follow. It checks
+  the signed follow event belongs to the new owner, the target key is correct,
+  init stays unchanged and another account's follows are untouched. Existing
+  paste, Unicode, sending, switch, merge and restart checks continue to pass.
+- The same GUI check passed with an ASan host (detect_leaks=0 for the documented
+  Mesa/GLX baseline leak). No personal configuration or public relay was used.
+- =git diff --check= and issue-summary generation passed. User flow is documented
+  in README/accounts/build notes.
+
+The public-key input is an add-follow field, but looks like search and its
+inactive ephemeral-account action is unclear. Label the action Add follow.
+For ephemeral sessions offer Create account, preserve the pasted identity across
+account creation/cancellation, then return to Following to save it explicitly.
+Verify real GUI addition and persistence without rewriting user configuration.

@@ -108,6 +108,8 @@ key and prints its public key; the init file names/selects accounts and relays.
 =--follow= and =--unfollow= persist the selected account's signed follow list.
 The GUI's =Account:= picker switches between registered accounts; =Following=
 adds/removes follows for the active account and updates its feed immediately.
+Paste a public key there and click =Add follow=. If no persistent account is
+active, =Create account= leads through setup and retains the pasted key.
 =New account= creates and selects a fresh keypair and saves its local name for
 future launches, without editing =init.til=.
 Use =Name= beside a follow to assign a per-account NIP-02 petname. Your names
