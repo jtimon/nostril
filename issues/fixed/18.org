@@ -1,0 +1,35 @@
+# priority: high
+# category: bugs
+** FIXED #18 Preserve GUI button clicks and their press coordinates across frames
+
+Resolution: the GLFW adapter now chains mouse-button and cursor callbacks in
+addition to keys. It retains left-button presses and coordinates from ordered
+cursor events rather than polling button state or querying the later live
+pointer. Til consumes the snapshot once per frame and routes every click hit
+test through that same point; hover uses the live pointer when no click exists.
+All callbacks are restored before the single GUI window is destroyed. Native
+state is bounded/coalesced and does not retain Til output-field pointers.
+
+Verification with the installed compiler in [[file:../../doc/til-dependency.org][the generated dependency record]]:
+- A new real GUI fast-click regression failed before the fix: after a complete
+  press/release between frames, the expected follow file did not exist. Previous
+  GUI checks held buttons for 50ms and missed this failure.
+- The final regression also moves the pointer over Account after releasing
+  Add follow, before the GUI processes the events. After the fix the intended
+  key is persisted in a valid signed list for the new owner, rather than being
+  ignored or routed to the header. Existing regular clicks, paste, Unicode,
+  sending, account creation/switch/restart and follow preview/merge still pass.
+- =./make.til=: full library/CLI/relay/GUI build passed with existing OpenSSL
+  staging through CMAKE_PREFIX_PATH and CPATH.
+- =./make.til test=: 27/27 interpreted and 27/27 compiled tests passed.
+- The complete X11 GUI check passed with an ASan host (detect_leaks=0 for the
+  documented Mesa/GLX baseline leak). Verification used private Xvfb/fixture
+  state only; no personal config, clipboard or public relay was used.
+- =git diff --check= and issue-summary generation passed. Input ownership and
+  test behavior are documented in architecture/build notes.
+
+Add follow can do nothing when a complete press/release occurs between frames.
+The existing GUI driver held buttons down for 50ms, masking the issue. Latch
+left-button press events and event-time coordinates while preserving raylib's
+callbacks. Route hit tests through that snapshot and verify a fast Add follow
+click, including pointer movement before processing, really persists the key.

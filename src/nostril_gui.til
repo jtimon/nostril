@@ -9,6 +9,7 @@ link_c("window_input.c")
 
 nostril_input_install := ext_proc() returns shallow I32 {}
 nostril_input_take_paste := ext_proc() returns shallow I32 {}
+nostril_input_take_click := ext_proc(mut x: F32, mut y: F32) returns shallow I32 {}
 nostril_input_uninstall := ext_proc() {}
 
 gui_status_text := func(text: Str) returns Str {
@@ -70,8 +71,7 @@ gui_draw_wrapped := proc(text: Str, x: I32, y: I32, width: I32, font_size: I32,
     DrawText(line.c_str, x, y + row * line_height, font_size, color)
 }
 
-gui_hit := proc(x: I32, y: I32, width: I32, height: I32) returns Bool {
-    mouse := GetMousePosition()
+gui_hit := func(mouse: Vector2, x: I32, y: I32, width: I32, height: I32) returns Bool {
     return mouse.x >= x.to_f32() && mouse.x < (x + width).to_f32() &&
         mouse.y >= y.to_f32() && mouse.y < (y + height).to_f32()
 }
@@ -158,20 +158,21 @@ main := proc(args: ..Str) {
         field_w := width - margin * 3 - button_w
         button_x := field_x + field_w + margin
 
-        clicked := IsMouseButtonPressed(0)
-        if clicked && gui_hit(width - 108, 44, 96, 24) {
+        mut pointer := GetMousePosition()
+        clicked := nostril_input_take_click(pointer.x, pointer.y) != 0
+        if clicked && gui_hit(pointer, width - 108, 44, 96, 24) {
             npub := nostril_public_key_npub(nostril_account_public_key())
             SetClipboardText(npub.c_str)
         }
-        if clicked && gui_hit(margin, 8, 210, 30) {
+        if clicked && gui_hit(pointer, margin, 8, 210, 30) {
             if panel == 1 { panel = 0 } else { panel = 1 }
             scroll = 0; notice = ""
         }
-        if clicked && gui_hit(width - 108, 8, 96, 30) {
+        if clicked && gui_hit(pointer, width - 108, 8, 96, 30) {
             if panel == 2 { panel = 0 } else { panel = 2 }
             scroll = 0; notice = ""
         }
-        if panel > 0 && clicked && gui_hit(width - 180, 8, 60, 30) {
+        if panel > 0 && clicked && gui_hit(pointer, width - 180, 8, 60, 30) {
             if panel == 3 { panel = 2 }
             else if panel == 4 { panel = account_return_panel }
             else if panel == 5 { panel = 2 }
@@ -238,7 +239,7 @@ main := proc(args: ..Str) {
             code = GetCharPressed()
         }
         if panel == 1 {
-            if clicked && gui_hit(width - 152, 80, 140, 22) {
+            if clicked && gui_hit(pointer, width - 152, 80, 140, 22) {
                 account_input = ""; account_return_panel = 1; notice = ""; panel = 4
             }
             count := nostril_account_count().to_i32()
@@ -249,7 +250,7 @@ main := proc(args: ..Str) {
             for index in 0..nostril_account_count() {
                 row_y : I32 = 104 + (index.to_i32() - scroll) * 34
                 if row_y < 104 || row_y + 30 > height - 44 { continue }
-                if clicked && gui_hit(margin, row_y, content_w, 30) {
+                if clicked && gui_hit(pointer, margin, row_y, content_w, 30) {
                     name := nostril_account_name_at(index)
                     if name == nostril_account_name() { panel = 0 }
                     else {
@@ -265,12 +266,12 @@ main := proc(args: ..Str) {
             }
         }
         if panel == 2 {
-            if clicked && gui_hit(width - 152, 128, 140, 22) {
+            if clicked && gui_hit(pointer, width - 152, 128, 140, 22) {
                 error := session.fetch_follows()
                 if error.len() > 0 { notice = error.clone() }
                 else { panel = 5; scroll = 0; notice = "" }
             }
-            if IsKeyPressed(257) || (clicked && gui_hit(width - 144, 88, 132, 36)) {
+            if IsKeyPressed(257) || (clicked && gui_hit(pointer, width - 144, 88, 132, 36)) {
                 if !nostril_account_persistent() {
                     account_input = ""; account_return_panel = 2; notice = ""; panel = 4
                 } else {
@@ -291,16 +292,16 @@ main := proc(args: ..Str) {
                 row_y : I32 = 156 + (row - scroll) * 46
                 row++
                 if row_y < 156 || row_y + 42 > height - 44 { continue }
-                if clicked && gui_hit(width - 216, row_y, 48, 28) {
+                if clicked && gui_hit(pointer, width - 216, row_y, 48, 28) {
                     npub := nostril_public_key_npub(pubkey)
                     SetClipboardText(npub.c_str); notice = "Public key copied as npub."
                 }
-                if clicked && gui_hit(width - 156, row_y, 60, 28) {
+                if clicked && gui_hit(pointer, width - 156, row_y, 60, 28) {
                     editing_key = pubkey.clone()
                     petname_input = nostril_account_petname(pubkey)
                     notice = ""; panel = 3
                 }
-                if clicked && gui_hit(width - 88, row_y, 76, 28) {
+                if clicked && gui_hit(pointer, width - 88, row_y, 76, 28) {
                     error := session.follow(pubkey, true)
                     if error.len() > 0 { notice = error.clone() }
                     else { timeline_scroll = 0; notice = "Unfollow saved locally; feed updated." }
@@ -308,19 +309,19 @@ main := proc(args: ..Str) {
             }
         }
         if panel == 3 {
-            if clicked && gui_hit(width - 88, 88, 76, 28) {
+            if clicked && gui_hit(pointer, width - 88, 88, 76, 28) {
                 npub := nostril_public_key_npub(editing_key)
                 SetClipboardText(npub.c_str); notice = "Public key copied as npub."
             }
-            clear := clicked && gui_hit(margin, 212, 96, 30)
+            clear := clicked && gui_hit(pointer, margin, 212, 96, 30)
             if clear { petname_input = "" }
-            if clear || IsKeyPressed(257) || (clicked && gui_hit(width - 88, 156, 76, 36)) {
+            if clear || IsKeyPressed(257) || (clicked && gui_hit(pointer, width - 88, 156, 76, 36)) {
                 error := nostril_account_set_petname(editing_key, petname_input)
                 if error.len() > 0 { notice = error.clone() }
                 else { panel = 2; notice = "Petname saved locally." }
             }
         }
-        if panel == 4 && previous_panel == 4 && (IsKeyPressed(257) || (clicked && gui_hit(width - 108, 156, 96, 36))) {
+        if panel == 4 && previous_panel == 4 && (IsKeyPressed(257) || (clicked && gui_hit(pointer, width - 108, 156, 96, 36))) {
             error := session.create_account(root, account_input)
             if error.len() > 0 { notice = error.clone() }
             else {
@@ -336,12 +337,12 @@ main := proc(args: ..Str) {
             mut maximum := session.preview.rows.len().to_i32() - (height - 234) / 60
             if maximum < 0 { maximum = 0 }
             if scroll > maximum { scroll = maximum }
-            if clicked && gui_hit(width - 152, 88, 140, 24) {
+            if clicked && gui_hit(pointer, width - 152, 88, 140, 24) {
                 error := session.fetch_follows()
                 if error.len() > 0 { notice = error.clone() }
                 else { notice = ""; scroll = 0 }
             }
-            if clicked && gui_hit(width - 152, 116, 140, 24) && session.follows_status() == "ready" {
+            if clicked && gui_hit(pointer, width - 152, 116, 140, 24) && session.follows_status() == "ready" {
                 error := session.merge_follows()
                 if error.len() > 0 { notice = error.clone() }
                 else {
@@ -350,8 +351,8 @@ main := proc(args: ..Str) {
                 }
             }
         }
-        button_hover := gui_hit(button_x, field_y, button_w, field_h)
-        submit := IsKeyPressed(257) || (button_hover && IsMouseButtonPressed(0))
+        button_hover := gui_hit(pointer, button_x, field_y, button_w, field_h)
+        submit := IsKeyPressed(257) || (button_hover && clicked)
         if panel == 0 && submit && composer.trim().len() > 0 {
             session.send(composer)
             timeline_scroll = 0
@@ -400,7 +401,7 @@ main := proc(args: ..Str) {
                     DrawText(author_label.c_str, content_x, row_y + 7, 13, text)
                     DrawText(key_hint.c_str, width - margin - MeasureText(key_hint.c_str, 12), row_y + 7, 12, muted)
                     if row_y + 3 >= timeline_top && row_y + 23 <= timeline_bottom &&
-                            clicked && gui_hit(content_x, row_y + 3, content_w, 20) {
+                            clicked && gui_hit(pointer, content_x, row_y + 3, content_w, 20) {
                         npub := nostril_public_key_npub(author)
                         SetClipboardText(npub.c_str)
                     }

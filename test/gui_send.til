@@ -86,6 +86,20 @@ click := proc(display: Dynamic, window: UPtr, x: I32, y: I32) {
     XTestFakeButtonEvent(display, 1, 0, 0); XFlush(display); sleep_ms(150)
 }
 
+click_fast := proc(display: Dynamic, window: UPtr, x: I32, y: I32) {
+    mut root_x : I32 = 0
+    mut root_y : I32 = 0
+    mut child : UPtr = 0
+    if XTranslateCoordinates(display, window, XDefaultRootWindow(display), x, y, root_x, root_y, child) == 0 { panic("cannot locate fast-click target") }
+    XTestFakeMotionEvent(display, -1, root_x, root_y, 0)
+    XTestFakeButtonEvent(display, 1, 1, 0)
+    XTestFakeButtonEvent(display, 1, 0, 0)
+    // Move over Account before the GUI consumes the click. Hit testing must
+    // still use the Add follow press location, not this later pointer position.
+    XTestFakeMotionEvent(display, -1, root_x + 30 - x, root_y + 24 - y, 0)
+    XFlush(display); sleep_ms(150)
+}
+
 paste := proc(display: Dynamic) {
     control := XKeysymToKeycode(display, 0xffe3).cast(U32)
     XTestFakeKeyEvent(display, control, 1, 0); XFlush(display)
@@ -462,7 +476,8 @@ main := proc(args: ..Str) {
     assert(nostril_key_encoding(onboarding_key))
     onboarding_follows_path := format(onboarding_root, "/accounts/", onboarding_key, "/follows.json")
     assert(!File.exists(onboarding_follows_path))
-    click(display, onboarding_window, width.cast(I32) - 60, 105)
+    click_fast(display, onboarding_window, width.cast(I32) - 60, 105)
+    assert(File.exists(onboarding_follows_path))
     onboarding_follows := File.readfile(onboarding_follows_path)
     assert(nostril_follows_valid(onboarding_follows, onboarding_key))
     assert(onboarding_follows.contains(format("[\"p\",\"", second, "\"")))

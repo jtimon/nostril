@@ -88,14 +88,19 @@ atomically replaced. Both transports
 receive the same self-plus-follows request and recheck that filter locally.
 See [[file:accounts.org][accounts and configuration]] for the API and storage contracts.
 
-GUI paste shortcuts use a thin GLFW adapter in =src/window_input.c=, following
-Tiled's callback-chaining pattern. It preserves raylib's key callback and
-captures Ctrl+V with event-time modifiers, rather than testing Control's current
-frame state after it may have been released. A single coalesced paste-request
-flag is consumed by Til each frame; inactive panels drain it without pasting.
+GUI input uses a thin GLFW adapter in =src/window_input.c=, following Tiled's
+callback-chaining pattern. It preserves raylib's key, mouse-button and cursor
+callbacks. Ctrl+V uses event-time modifiers rather than Control's later state.
+Left-button presses retain a flag and their logical window coordinates from
+ordered cursor events, so press/release between frames or later pointer motion
+cannot discard a click or redirect it to another control. One coalesced paste
+request and the latest left press are consumed per frame; hit testing uses the
+copied press point, or the current pointer for hover when there was no click.
+Inactive text panels drain paste requests without pasting.
 The Following, petname and account-name fields retain their existing clipboard
 validation. The GUI installs the adapter after InitWindow and restores the old
-callback before CloseWindow, on the same thread. It owns one live GLFW window;
+callbacks before CloseWindow, on the same thread. It owns one live GLFW window
+with no mouse scale/offset transforms;
 no Til closure, borrowed clipboard pointer or native window handle escapes into
 configuration code. Clipboard reading remains raylib/GLFW's native operation.
 
