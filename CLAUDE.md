@@ -26,6 +26,9 @@
 
 - Follow =issues/process.org=, adapted from Tiled. Track requested tasks in
   numbered Org issues and read =issues/NEXT_ISSUE.txt= before allocating numbers.
+- Do not create an issue for each Til upgrade. Record routine compiler/API
+  reassessment and verification in build notes and the generated dependency
+  record; use issues for actual application tasks or concrete defects.
 - Mark started issues WIP; move completed ones to fixed/ with verification in
   the same commit. Cancelled issues go to cancelled/ with a reason.
 - Regenerate =issues/summary.org= using =til interpret make.til summary=.

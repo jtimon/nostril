@@ -1,0 +1,13 @@
+# priority: medium
+# category: cleanups
+** CANCELLED #15 Verify installed Til's expanded retained callback capabilities
+
+Cancelled at the maintainer's request: routine Til upgrades should not create
+new issues. Reassessment continues in build notes and the generated compiler
+dependency record. The allocated number is retained and will not be reused.
+
+Inspect the installed shared-record and multi-error TilVm callback contracts,
+compare Tiled's implementation, and verify Nostril with the updated compiler.
+Probe record snapshots, typed errors, rejection/recovery and post-VM lifetimes
+using a compiled host with empty PATH. Record feasible configuration follow-ups
+without inventing application hooks or changing the native C callback ABI.

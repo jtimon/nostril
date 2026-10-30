@@ -57,8 +57,8 @@ The host supplies the API
 through a prelude; the GUI and interpreted init use the same shared state. Runtime
 configuration uses TilVm, not a compiler subprocess. The account model test is
 built as =bin/nostril-account-tests= and exercised with an empty PATH.
-The [[file:../issues/fixed/7.org][installed-Til reassessment]] records native-binding probes, current Tiled/SDK
-differences and verification of this integration.
+The retained-callback reassessment below records current installed-API findings.
+[[file:../issues/fixed/7.org][Earlier native-binding investigation]] remains historical context.
 
 The build driver is executable Til code, =make.til=, rather than a GNU
 Makefile. It uses =--cpu=baseline --usize=64 --opt=0= by default.
@@ -123,6 +123,60 @@ the test host retains allocations even for an empty window. The headless signer
 regression and library/transport ASan checks retain leak detection. The signing
 regression signs, edits and clears an owned composer and then validates both
 independently owned events; string literals alone would hide this ownership bug.
+
+** Installed Til reassessment: retained callbacks
+
+Routine compiler/API reassessment is recorded here and in the generated
+[[file:til-dependency.org][dependency record]], rather than opening an issue for every compiler update.
+Application changes and concrete defects still use the normal issue workflow.
+
+The installed =TilVm= retains the same =mode lib= loader, host prelude and checked
+lookup entry points used by Nostril. The expanded =TilVmCallback= call boundary
+now supports shared named records with inline scalar/=Str= fields as arguments
+and results. Schemas are checked by field names/order/types/qualifiers and host
+layout; matching a type name alone is insufficient. Inputs/results are field-wise
+snapshots, not aliases to native host records. Borrowed mutable inputs copy back
+on success or failure; returned strings and error payloads are owned independently
+of guest literals/views and VM lifetime.
+
+=call_throwing(Signature)= now handles multiple ordered declared error types,
+including errors with identical layouts but different identities. Each error is
+caught as its host type; panic, exit and validation failures remain =TilVmError=.
+The single-error =call_throwing(ErrorType)= form remains available. Variadic/
+kwargs callbacks, nested records, enums and pointer/reference-bearing record
+fields remain outside this snapshot contract.
+
+This does not make Til closures or retained VM handles native C function
+pointers. Nostril's exported compiled callback remains the correct libwebsockets
+boundary. The current init still runs once and releases its VM afterward. A
+future retained draft-transform or local-command hook could use public flat
+records and typed rejection errors, but must retain the VM through every callback,
+release callbacks before the VM, and define how errors appear in the GUI. Secret
+ownership and signing remain in the shared native account library. No such
+application hooks were introduced by this reassessment.
+
+Tiled's committed general guest-command path currently supports a declared
+=TiledBufferError= through the typed adapter; a separate uncommitted multi-error
+probe was inspected as work in progress, not treated as integrated behavior.
+Concurrent Til/Tiled checkout changes were preserved.
+
+Verification with the compiler in the generated record:
+- =./make.til=: library, native dependencies and all clients built without
+  application source changes. Existing =tmp/openssl-dev/= staging was supplied
+  through CMAKE_PREFIX_PATH and CPATH.
+- =./make.til test=: 27/27 interpreted and 27/27 compiled tests passed.
+- The real X11 GUI check passed, covering Unicode editing, sending, npub copying,
+  account creation/restart, per-account names, and follow fetch/merge.
+- A scratch compiled ASan host with empty PATH checked shared record mutation,
+  record results containing guest string views, two distinct same-layout typed
+  errors, wrong-record/throws-order rejection before guest execution, panic/exit
+  recovery, schema mismatch and values read after callback/input/VM destruction.
+  Leak detection remained enabled and passed. The probe is temporary development
+  verification, not an additional application API or a duplicate upstream suite.
+- The raw generated startup binding still fails to parse at =File_fwrite='s
+  =own parts: ..Str= declaration. The new retained-callback capabilities therefore
+  do not make replacing all curated bindings a drop-in change. The current
+  shared-library/prelude bridge remains verified by the canonical suite.
 
 ** Generated files
 
