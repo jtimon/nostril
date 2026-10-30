@@ -884,7 +884,7 @@ nostril_petname_valid := func(name: Str) returns Bool {
     return true
 }
 
-priv FollowName := struct { pubkey := ""; petname := "" }
+priv FollowName := struct { pubkey := ""; petname := ""; tag := "" }
 
 // Called only on validated follow tags; preserve all tags elsewhere for edits.
 priv follow_names := func(tags: Str) returns Vec(FollowName) {
@@ -892,6 +892,7 @@ priv follow_names := func(tags: Str) returns Vec(FollowName) {
     mut cursor := JsonCursor(text = tags.borrowed_view())
     if !json_take(cursor, '[') { return entries }
     while json_take(cursor, '[') {
+        start := cursor.at - 1
         mut values := Vec(Str).new()
         mut value := ""
         while json_parse_string(cursor, value) {
@@ -902,7 +903,8 @@ priv follow_names := func(tags: Str) returns Vec(FollowName) {
         if values.len() >= 2 && values[0] == "p" {
             mut name := ""
             if values.len() >= 4 { name = values[3].clone() }
-            entries.push(own FollowName(pubkey = values[1].clone(), petname = name.clone()))
+            entries.push(own FollowName(pubkey = values[1].clone(), petname = name.clone(),
+                tag = tags.substr(start, cursor.at - start).clone()))
         }
         if !json_take(cursor, ',') { break }
     }
@@ -966,10 +968,11 @@ nostril_follows_preview := proc(remote: Str, local: Str, owner: Str) returns Str
     }
     if local.len() > 0 {
         nostril_parse_complete_event(local, local_fields)
-        for entry : FollowName in follow_names(local_fields.tags) {
-            if entry.petname.len() > 0 && (!local_names.has(entry.pubkey) || local_names[entry.pubkey] != entry.petname) {
-                local_bad.add(own entry.pubkey.clone())
-            }
+    }
+    local_entries := follow_names(local_fields.tags)
+    for entry : FollowName in local_entries {
+        if entry.petname.len() > 0 && (!local_names.has(entry.pubkey) || local_names[entry.pubkey] != entry.petname) {
+            local_bad.add(own entry.pubkey.clone())
         }
     }
     mut all := Vec(Str).new()
@@ -989,9 +992,10 @@ nostril_follows_preview := proc(remote: Str, local: Str, owner: Str) returns Str
         if local_bad.has(key) { flags = format(flags, "local-name-unusable ") }
         // A valid remote alias can still collide with a DIFFERENT local key.
         if remote_name.len() > 0 {
-            for local_key : Str in local_keys {
-                if local_key != key && local_names.has(local_key) && local_names[local_key] == remote_name {
+            for entry : FollowName in local_entries {
+                if entry.pubkey != key && entry.petname == remote_name {
                     flags = format(flags, "name-conflicts-with-local ")
+                    break
                 }
             }
         }
@@ -1042,4 +1046,90 @@ nostril_update_petname := proc(secret: Str, previous: Str, target: Str, name: St
     }
     if !found { return "" }
     return update_follow_event(secret, previous, target, false, timestamp, true, name)
+}
+
+/// Conservative NIP-02 union. Preserve all local metadata/content/names, append
+/// new keys in remote order, and use only collision-free remote names for keys
+/// with no existing name. Empty means invalid input, overflow or a storage limit.
+/// A no-op returns the original event unchanged, preserving its ID/timestamp.
+nostril_merge_follows := proc(secret: Str, previous: Str, remote: Str, timestamp: I64) returns Str {
+    if timestamp < 0 || !nostril_secret_valid(secret) || previous.len() > 65536 || remote.len() > 65536 { return "" }
+    owner := nostril_pubkey(secret)
+    if !nostril_follows_valid(remote, owner) { return "" }
+    if previous.len() > 0 && !nostril_follows_valid(previous, owner) { return "" }
+    mut local_fields := NostrEventFields(pubkey = owner.clone(), kind = 3, tags = "[]")
+    mut remote_fields := NostrEventFields()
+    if previous.len() > 0 { nostril_parse_complete_event(previous, local_fields) }
+    nostril_parse_complete_event(remote, remote_fields)
+    local_entries := follow_names(local_fields.tags)
+    remote_entries := follow_names(remote_fields.tags)
+    remote_names := nostril_follows_petnames(remote, owner)
+    mut local_keys := Set(Str).new()
+    mut named_keys := Set(Str).new()
+    mut reserved := Set(Str).new()
+    // Reserve raw local assignments too: an ambiguous/unsupported local name
+    // is not permission to overwrite it or give that spelling to another key.
+    for entry : FollowName in local_entries {
+        local_keys.add(own entry.pubkey.clone())
+        if entry.petname.len() > 0 {
+            named_keys.add(own entry.pubkey.clone())
+            reserved.add(own entry.petname.clone())
+        }
+    }
+    mut tags := local_fields.tags.clone()
+    mut appended := Vec(Str).new()
+    mut seen := Set(Str).new()
+    for entry : FollowName in remote_entries {
+        if seen.has(entry.pubkey) { continue }
+        seen.add(own entry.pubkey.clone())
+        mut name := ""
+        if !named_keys.has(entry.pubkey) && remote_names.has(entry.pubkey) && !reserved.has(remote_names[entry.pubkey]) {
+            name = remote_names[entry.pubkey].clone()
+        }
+        if local_keys.has(entry.pubkey) {
+            if name.len() > 0 {
+                mut keys := Vec(Str).new()
+                tags = follow_tags(tags, keys, entry.pubkey, false, true, name)
+                if tags.len() == 0 { return "" }
+            }
+        } else {
+            if local_entries.len() + appended.len() >= 512 { return "" }
+            mut tag := entry.tag.clone()
+            if entry.petname != name {
+                wrapped := format("[", tag, "]")
+                mut keys := Vec(Str).new()
+                rewritten := follow_tags(wrapped, keys, entry.pubkey, false, true, name)
+                if rewritten.len() < 2 { return "" }
+                tag = rewritten.substr(1, rewritten.len() - 2).clone()
+            }
+            appended.push(own tag.clone())
+        }
+        if name.len() > 0 { reserved.add(own name.clone()) }
+    }
+    if appended.len() > 0 {
+        mut combined := Str.with_capacity(tags.len() + remote_fields.tags.len())
+        combined.push_str(tags.substr(0, tags.len() - 1))
+        mut comma := tags != "[]"
+        for tag : Str in appended {
+            if comma { combined.push_str(",") }
+            combined.push_str(tag)
+            comma = true
+        }
+        combined.push_str("]")
+        tags = combined.clone()
+    }
+    if previous.len() > 0 && tags == local_fields.tags { return previous.clone() }
+    mut newest := remote_fields.created_at
+    if previous.len() > 0 && local_fields.created_at > newest { newest = local_fields.created_at }
+    if newest == I64.MAX { return "" }
+    local_fields.created_at = timestamp
+    if timestamp <= newest { local_fields.created_at = newest + 1 }
+    local_fields.tags = tags.clone()
+    digest := crypto.sha256_str(nostril_serialized_event(local_fields))
+    signature := crypto.schnorr_sign(U256.from_hex(secret), digest, nostril_random_u256())!
+    result := format("{\"id\":", json_quote(digest.to_hex()), ",\"pubkey\":", json_quote(owner),
+        ",\"created_at\":", local_fields.created_at.to_str(), ",\"kind\":3,\"tags\":", local_fields.tags,
+        ",\"content\":", json_quote(local_fields.content), ",\"sig\":", json_quote(signature.to_hex()), "}")
+    if result.len() > 65536 { return "" }
+    return result
 }

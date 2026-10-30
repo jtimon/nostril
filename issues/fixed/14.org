@@ -1,0 +1,49 @@
+# priority: medium
+# category: features
+** FIXED #14 Merge fetched follows while preserving local petnames
+
+Resolution: completed current-account previews offer Merge follows. The union
+retains every local follow/name, appends remote-only keys once in remote order,
+and adopts safe remote petnames only for unnamed keys with no local collision.
+Raw local aliases remain reserved even when ambiguous/unsupported. Unusable or
+conflicting names remain unassigned and are reported in the retained comparison.
+The note subscription/history and preview refresh immediately after success.
+
+Local tag metadata/content are retained. New keys retain the first remote p
+tag's relay hint/extra fields, clearing rejected names; remote non-p tags/content
+are not imported. The shared owner revalidates author/signature, locks and rereads
+local storage, signs changed unions newer than both inputs, and writes atomically.
+No-op merges retain the original bytes/ID/time without rewriting. Bounds or
+timestamp overflow fail the complete merge. No kind-3 publication is performed.
+Owned-string APIs and storage/concurrency rules are documented in [[file:../../doc/accounts.org][accounts]].
+
+Verification with the installed compiler in [[file:../../doc/til-dependency.org][the generated dependency record]]:
+- =./make.til=: full library/CLI/relay/GUI build passed with existing OpenSSL
+  staging through CMAKE_PREFIX_PATH and CPATH.
+- =./make.til test=: 27/27 interpreted and 27/27 compiled tests. New coverage
+  verifies local-only retention, metadata/content/order, existing/unnamed-key
+  naming, raw local reservations, ambiguous/invalid names, duplicate remote keys,
+  new signatures/timestamps, no-op byte identity, wrong author/signature/p tags,
+  empty input/list distinctions, 512-tag/64-KiB limits and timestamp overflow.
+- Storage/process tests check stale-cache rereads, concurrent unions with a
+  contested petname (both keys retained, one name assignment), failed reads and
+  writes, no-op without directory write permission, account isolation, and
+  refusing pending/missing/cross-account previews. Controller checks verify
+  persisted signatures, refreshed author filters and recomputed preview counts.
+- ASan test host: 27/27 passed with leak detection enabled. Native dependencies
+  were normal builds, not separately instrumented vendors. One aggregate
+  build/test/ASan invocation hit the shell timeout; standalone canonical and
+  ASan verification then completed successfully.
+- Real X11 GUI Fetch -> Merge -> repeated Merge -> Back passed against the
+  independent loopback relay, checking addition of a named key, preserved local
+  petnames and exact-byte no-op behavior. The fixture confirms no follow-list
+  publication. Existing Unicode/send/switch/npub/account checks also passed.
+- The same GUI check passed with an ASan host (detect_leaks=0 for the documented
+  Mesa/GLX baseline leak). =git diff --check= and issue summary generation passed.
+
+Add Merge follows to a completed relay preview. Retain every local follow and
+existing name; append remote-only keys. Adopt remote names only for unnamed
+keys when valid, unambiguous and unused locally. Keep unresolved names for
+manual editing, retain local metadata and content, and refresh the feed.
+Reread local storage under its lock so concurrent changes survive. Persist one
+new local signature atomically; do not publish. Verify limits and idempotence.

@@ -83,6 +83,17 @@ namespace:
         if !self.remote { return "idle" }
         return nostril_ws_follows_status(self.websocket)
     }
+    merge_follows := proc(mut self: AccountFeed) returns Str {
+        if self.follows_status() != "ready" || self.follow_remote.len() == 0 ||
+                self.preview.owner != nostril_account_public_key() {
+            return "Fetch a complete follow list for this account before merging."
+        }
+        error := nostril_account_merge_follows(self.follow_remote)
+        if error.len() > 0 { return error }
+        self.refresh()
+        self.preview.rebuild(self.follow_remote, nostril_account_follows_event(), nostril_account_public_key())
+        return ""
+    }
     poll := proc(mut self: AccountFeed) {
         if self.remote {
             nostril_ws_poll(self.websocket)

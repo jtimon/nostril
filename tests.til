@@ -11,12 +11,159 @@ import("src/text_input")
 
 realpath_str := ext_proc(path: Str) returns Str {}
 
-follow_fixture_event := proc(secret: Str, tags: Str, timestamp: I64) returns Str {
+follow_fixture_event := proc(secret: Str, tags: Str, timestamp: I64, content: Str = "") returns Str {
     owner := nostril_pubkey(secret)
-    digest := crypto.sha256_str(format("[0,\"", owner, "\",", timestamp.to_str(), ",3,", tags, ",\"\"]"))
+    // Fixture contents are controlled literals without JSON escapes.
+    digest := crypto.sha256_str(format("[0,\"", owner, "\",", timestamp.to_str(), ",3,", tags, ",\"", content, "\"]"))
     signature := crypto.schnorr_sign(U256.from_hex(secret), digest, U256())!
     return format("{\"id\":\"", digest.to_hex(), "\",\"pubkey\":\"", owner, "\",\"created_at\":", timestamp.to_str(),
-        ",\"kind\":3,\"tags\":", tags, ",\"content\":\"\",\"sig\":\"", signature.to_hex(), "\"}")
+        ",\"kind\":3,\"tags\":", tags, ",\"content\":\"", content, "\",\"sig\":\"", signature.to_hex(), "\"}")
+}
+
+test_follow_merge := test() {
+    owner := nostril_pubkey(TEST_SECRET_KEY)
+    a := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000001")
+    b := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000002")
+    c := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000004")
+    d := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000005")
+    e := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000006")
+    local_tags := format("[[\"alt\",\"local metadata\"],[\"p\",\"", a, "\",\"wss://local-a\",\"alice\",\"extra-a\"],[\"p\",\"",
+        b, "\",\"wss://local-b\",\"\",\"extra-b\"],[\"p\",\"", e, "\"]]")
+    remote_tags := format("[[\"alt\",\"remote metadata\"],[\"p\",\"", a, "\",\"\",\"relay_alice\"],[\"p\",\"", b,
+        "\",\"wss://remote-b\",\"bob\"],[\"p\",\"", c, "\",\"wss://remote-c\",\"alice\",\"extra-c\"],[\"p\",\"",
+        d, "\",\"wss://first-d\",\"friend\"],[\"p\",\"", d, "\",\"wss://second-d\",\"friend\"]]")
+    local := follow_fixture_event(TEST_SECRET_KEY, local_tags, 100, "local content")
+    remote := follow_fixture_event(TEST_SECRET_KEY, remote_tags, 200, "remote content")
+    merged := nostril_merge_follows(TEST_SECRET_KEY, local, remote, 150)
+    assert(nostril_follows_valid(merged, owner) && nostril_event_created_at(merged) == 201)
+    assert(nostril_event_content(merged) == "local content" && merged.contains("local metadata") && !merged.contains("remote metadata"))
+    assert(merged.contains("\"wss://local-a\",\"alice\",\"extra-a\""))
+    assert(merged.contains("\"wss://local-b\",\"bob\",\"extra-b\""))
+    assert(merged.contains("\"wss://remote-c\",\"\",\"extra-c\""))
+    assert(merged.contains("wss://first-d") && !merged.contains("wss://second-d"))
+    assert(nostril_follows_petname(merged, owner, a) == "alice" && nostril_follows_petname(merged, owner, b) == "bob")
+    assert(nostril_follows_petname(merged, owner, c) == "" && nostril_follows_petname(merged, owner, d) == "friend")
+    assert(merged.contains(e))
+    // Remote-only keys append in their original order, duplicates collapse.
+    assert(merged.find(format("[\"p\",\"", e, "\"")) < merged.find(format("[\"p\",\"", c, "\"")))
+    assert(merged.find(format("[\"p\",\"", c, "\"")) < merged.find(format("[\"p\",\"", d, "\"")))
+    assert(merged.contains("\"tags\":[[\"alt\",\"local metadata\"]"))
+    assert(nostril_merge_follows(TEST_SECRET_KEY, merged, remote, 999) == merged)
+    empty := follow_fixture_event(TEST_SECRET_KEY, "[]", 300)
+    assert(nostril_merge_follows(TEST_SECRET_KEY, local, empty, 301) == local)
+    fresh := nostril_merge_follows(TEST_SECRET_KEY, "", remote, 199)
+    assert(nostril_follows_valid(fresh, owner) && nostril_event_created_at(fresh) == 201 && nostril_event_content(fresh) == "")
+    assert(!fresh.contains("remote metadata"))
+    ambiguous := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", b, "\",\"\",\"shared\"],[\"p\",\"", c, "\",\"\",\"shared\"]]"), 200)
+    ambiguous_merge := nostril_merge_follows(TEST_SECRET_KEY, "", ambiguous, 201)
+    assert(nostril_follows_petname(ambiguous_merge, owner, b) == "" && nostril_follows_petname(ambiguous_merge, owner, c) == "")
+    assert(!ambiguous_merge.contains("shared"))
+    odd_local := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", a, "\",\"\",\"shared\"],[\"p\",\"", c, "\",\"\",\"shared\"]]"), 100)
+    single := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", b, "\",\"\",\"shared\"]]"), 200)
+    reserved_merge := nostril_merge_follows(TEST_SECRET_KEY, odd_local, single, 201)
+    assert(reserved_merge.contains(format("[\"p\",\"", a, "\",\"\",\"shared\"]")))
+    assert(nostril_follows_petname(reserved_merge, owner, b) == "")
+    mut reserved_preview := FollowPreview()
+    reserved_preview.rebuild(single, odd_local, owner)
+    assert(reserved_preview.warnings == 3)
+    for row : FollowChange in reserved_preview.rows {
+        if row.pubkey == b { assert(row.flags.contains("name-conflicts-with-local")) }
+    }
+    invalid_name := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", b, "\",\"wss://hint\",\"not a name\",\"extra\"]]"), 200)
+    stripped := nostril_merge_follows(TEST_SECRET_KEY, "", invalid_name, 201)
+    assert(stripped.contains("\"wss://hint\",\"\",\"extra\"") && !stripped.contains("not a name"))
+    wrong := follow_fixture_event("0000000000000000000000000000000000000000000000000000000000000001", "[]", 200)
+    bad_tag := follow_fixture_event(TEST_SECRET_KEY, "[[\"p\",\"short\"]]", 200)
+    for invalid : Str in array(Str, "", "broken event", wrong, bad_tag, replace_hex_digit(remote, "\"sig\":\"")) {
+        assert(nostril_merge_follows(TEST_SECRET_KEY, local, invalid, 201) == "")
+    }
+    assert(nostril_merge_follows(TEST_SECRET_KEY, "broken local", remote, 201) == "")
+    maximum := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", d, "\"]]"), I64.MAX)
+    assert(nostril_merge_follows(TEST_SECRET_KEY, local, maximum, 201) == "")
+    mut many := Str.with_capacity(40000); many.push_str("[")
+    for index in 0..512 {
+        if index > 0 { many.push_str(",") }
+        // Full hex encodings are sufficient for p tags; no curve operations.
+        alphabet := "0123456789abcdef"
+        key := format(repeat_text("0", 61), alphabet.substr((index / 256).to_usize(), 1),
+            alphabet.substr((index / 16).mod(16).to_usize(), 1), alphabet.substr(index.mod(16).to_usize(), 1))
+        many.push_str(format("[\"p\",\"", key, "\"]"))
+    }
+    many.push_str("]")
+    full := follow_fixture_event(TEST_SECRET_KEY, many, 100)
+    assert(nostril_follows_valid(full, owner) && nostril_merge_follows(TEST_SECRET_KEY, full, remote, 201) == "")
+    large_local := follow_fixture_event(TEST_SECRET_KEY, format("[[\"alt\",\"", repeat_text("x", 33000), "\"]]"), 100)
+    large_remote := follow_fixture_event(TEST_SECRET_KEY, format("[[\"p\",\"", b, "\",\"\",\"bob\",\"", repeat_text("y", 33000), "\"]]"), 200)
+    assert(large_local.len() < 65536 && large_remote.len() < 65536)
+    assert(nostril_merge_follows(TEST_SECRET_KEY, large_local, large_remote, 201) == "")
+}
+
+test_follow_merge_processes := test() {
+    home := format("tmp/follow-merge-", process_id().to_str())
+    if File.exists(home) { File.remove_tree(home) }
+    root := format(home, "/.config/nostril")
+    nostril_config_reset()
+    owner := nostril_account_create(root)
+    other := nostril_account_create(root)
+    nostril_config_account("Main", owner); nostril_config_account("Other", other)
+    nostril_config_select("Main")
+    assert(nostril_config_apply(root) == "")
+    a := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000001")
+    b := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000002")
+    c := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000004")
+    d := nostril_pubkey("0000000000000000000000000000000000000000000000000000000000000005")
+    assert(nostril_account_follow(a, false) == "" && nostril_account_set_petname(a, "alice") == "")
+    secret_text := File.readfile(format(root, "/accounts/", owner, "/secret.key"))
+    secret := secret_text.trim().clone()
+    path := format(root, "/accounts/", owner, "/follows.json")
+    remote := follow_fixture_event(secret, format("[[\"p\",\"", b, "\",\"\",\"friend\"],[\"p\",\"", c, "\",\"\",\"alice\"]]"), 1700009000)
+    // Simulate another process's rename/add after the preview was loaded.
+    external := follow_fixture_event(secret, format("[[\"alt\",\"keep\"],[\"p\",\"", a,
+        "\",\"wss://local\",\"renamed_locally\"],[\"p\",\"", d, "\",\"\",\"alice\"]]"), nostril_now(), "keep content")
+    File.writefile(path, external)
+    assert(nostril_account_petname(a) == "alice")
+    assert(nostril_account_merge_follows(remote) == "")
+    merged := File.readfile(path)
+    assert(nostril_follows_valid(merged, owner) && nostril_account_follows_event() == merged)
+    assert(nostril_account_petname(a) == "renamed_locally" && nostril_account_petname(d) == "alice")
+    assert(nostril_account_petname(b) == "friend" && nostril_account_petname(c) == "")
+    assert(merged.contains("wss://local") && merged.contains("keep content") && merged.contains("keep"))
+    assert(nostril_event_created_at(merged) > nostril_event_created_at(external))
+    assert(nostril_account_merge_follows(remote) == "" && File.readfile(path) == merged)
+    assert(nostril_account_switch(root, "Other") == "" && nostril_account_follows() == "")
+    assert(nostril_account_merge_follows(remote).contains("another account"))
+    assert(!File.exists(format(root, "/accounts/", other, "/follows.json")))
+    assert(nostril_account_switch(root, "Main") == "")
+    extra := follow_fixture_event(secret, format("[[\"p\",\"", other, "\"]]"), 1700009001)
+    directory := format(root, "/accounts/", owner)
+    chmod := Cmd.new("chmod", "500", directory); chmod.run_checked()
+    assert(nostril_account_merge_follows(remote) == "" && File.readfile(path) == merged)
+    assert(nostril_account_merge_follows(extra).contains("write merged follow list"))
+    Cmd.new("chmod", "700", directory).run_checked()
+    assert(File.readfile(path) == merged && nostril_account_follows_event() == merged)
+    File.writefile(path, "broken local list")
+    assert(nostril_account_merge_follows(remote).contains("invalid follow list"))
+    assert(File.readfile(path) == "broken local list" && nostril_account_follows_event() == merged)
+    File.writefile(path, merged)
+    File.writefile(format(root, "/init.til"), format("mode lib\ninit := proc() { nostril_config_account(\"Main\", \"", owner, "\"); nostril_config_select(\"Main\") }\n"))
+    x := nostril_pubkey(nostril_generate_secret_key())
+    y := nostril_pubkey(nostril_generate_secret_key())
+    first_file := format(home, "/first.json"); second_file := format(home, "/second.json")
+    File.writefile(first_file, follow_fixture_event(secret, format("[[\"p\",\"", x, "\",\"\",\"shared\"]]"), 1700009002))
+    File.writefile(second_file, follow_fixture_event(secret, format("[[\"p\",\"", y, "\",\"\",\"shared\"]]"), 1700009002))
+    first_process := Cmd.new("bin/nostril-account-tests", home, "--merge", first_file)
+    second_process := Cmd.new("bin/nostril-account-tests", home, "--merge", second_file)
+    first_process.env("PATH", "").capture(); second_process.env("PATH", "").capture()
+    first_process.start(); second_process.start()
+    if first_process.wait() != 0 { panic("first merge: ", first_process.out(), first_process.err()) }
+    if second_process.wait() != 0 { panic("second merge: ", second_process.out(), second_process.err()) }
+    concurrent := File.readfile(path)
+    assert(nostril_follows_valid(concurrent, owner) && concurrent.contains(x) && concurrent.contains(y))
+    assert(concurrent.contains(a) && concurrent.contains(b) && concurrent.contains(c) && concurrent.contains(d))
+    name_x := nostril_follows_petname(concurrent, owner, x); name_y := nostril_follows_petname(concurrent, owner, y)
+    assert((name_x == "shared" && name_y == "") || (name_x == "" && name_y == "shared"))
+    nostril_config_reset()
+    File.remove_tree(home)
 }
 
 wait_follow_query := proc(handle: I64) returns Str {
@@ -132,7 +279,9 @@ test_follow_preview := test() {
     File.writefile(event_file, account_remote)
     mut session := AccountFeed()
     session.open(format("ws://127.0.0.1:", port, "/preview"))
+    assert(session.merge_follows().contains("Fetch a complete"))
     assert(session.fetch_follows() == "")
+    assert(session.merge_follows().contains("Fetch a complete") && File.readfile(follows_path) == stored)
     session.send("while fetching follows")
     controller_deadline := nng_clock() + 5000
     while session.preview.owner.len() == 0 && nng_clock() < controller_deadline { session.poll(); sleep_ms(5) }
@@ -144,9 +293,15 @@ test_follow_preview := test() {
     assert(nostril_account_set_petname(other_account, "relay_name") == "")
     session.poll()
     assert(session.preview.names == 0 && session.preview.warnings == 0)
+    assert(session.merge_follows() == "")
+    assert(nostril_account_follows().contains(third) && nostril_account_petname(third) == "local_name")
+    assert(session.feed.request.contains(third) && session.preview.additions == 0 && session.preview.names == 0)
+    assert(nostril_follows_valid(File.readfile(follows_path), account))
+    assert(!File.exists(format(port_file, ".published-follows")))
     assert(session.fetch_follows() == "")
     assert(session.switch_account(root, "Second") == "")
     assert(session.preview.owner == "" && session.preview.rows.len() == 0 && session.follow_remote == "")
+    assert(session.merge_follows().contains("Fetch a complete"))
     session.poll()
     assert(session.follows_status() == "idle" && nostril_account_public_key() == other_account && nostril_account_follows() == "")
     session.close()

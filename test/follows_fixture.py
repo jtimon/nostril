@@ -69,6 +69,8 @@ async def main():
                         pathlib.Path(str(port_file) + ".closed").write_text(command[1])
                 elif command[0] == "EVENT":
                     event = command[1]
+                    if event["kind"] == 3:
+                        pathlib.Path(str(port_file) + ".published-follows").write_text(raw)
                     assert event["kind"] == 1
                     await socket.send(json.dumps(["EVENT", "local", event]))
                     await socket.send(json.dumps(["OK", event["id"], True, ""]))

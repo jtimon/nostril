@@ -42,10 +42,17 @@ wait_feed := proc(mut session: AccountFeed, events: nng_socket, requests: nng_so
 
 main := proc(home: Str, args: ..Str) {
     if args.len() > 0 {
-        if args.len() != 1 { panic("usage: accounts_model home [new-account-name]") }
+        if args.len() != 1 && !(args.len() == 2 && args[0] == "--merge") { panic("usage: accounts_model home [new-account-name | --merge event-file]") }
         root := format(home, "/.config/nostril")
         error := nostril_load_init(root)
         if error.len() > 0 { panic(error) }
+        if args.len() == 2 {
+            result := nostril_account_merge_follows(File.readfile(args[1]))
+            if result.len() > 0 { panic(result) }
+            nostril_config_reset()
+            println("merged")
+            return
+        }
         result := nostril_account_create_named(root, args[0])
         if !nostril_key_encoding(result) { panic(result) }
         println(result)

@@ -70,6 +70,8 @@ startup_library := proc(opt: Str) {
             name, " := proc(value: Str) { til_nostril_x5fstartup__", name, "(value) }\n")
     }
     binding = format(binding,
+        "til_nostril_x5fstartup__nostril_account_merge_follows := ext_proc(remote: Str) returns shallow Str {}\n",
+        "nostril_account_merge_follows := proc(remote: Str) returns Str { return til_nostril_x5fstartup__nostril_account_merge_follows(remote) }\n",
         "til_nostril_x5fstartup__nostril_config_account := ext_proc(name: Str, pubkey: Str) {}\n",
         "nostril_config_account := proc(name: Str, pubkey: Str) { til_nostril_x5fstartup__nostril_config_account(name, pubkey) }\n")
     for name : Str in array(Str, "nostril_account_relay", "nostril_account_public_key", "nostril_account_name",
@@ -166,6 +168,8 @@ select_api := proc() {
         "nostril_follows_petname := proc(event: Str, owner: Str, target: Str) returns Str { return til_nostril__nostril_follows_petname(event, owner, target) }\n",
         "til_nostril__nostril_follows_preview := ext_proc(remote: Str, local: Str, owner: Str) returns shallow Str {}\n",
         "nostril_follows_preview := proc(remote: Str, local: Str, owner: Str) returns Str { return til_nostril__nostril_follows_preview(remote, local, owner) }\n",
+        "til_nostril__nostril_merge_follows := ext_proc(secret: Str, previous: Str, remote: Str, shallow timestamp: I64) returns shallow Str {}\n",
+        "nostril_merge_follows := proc(secret: Str, previous: Str, remote: Str, timestamp: I64) returns Str { return til_nostril__nostril_merge_follows(secret, previous, remote, timestamp) }\n",
         "til_nostril__nostril_event_created_at := ext_proc(event: Str) returns shallow I64 {}\n",
         "nostril_event_created_at := proc(event: Str) returns I64 { return til_nostril__nostril_event_created_at(event) }\n",
         "til_nostril__nostril_subscription_limit := ext_func(request: Str) returns shallow I64 {}\n",

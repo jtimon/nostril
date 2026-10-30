@@ -333,6 +333,30 @@ nostril_account_set_petname := proc(pubkey: Str, name: Str) returns Str {
     return edit_follow(pubkey, false, true, name)
 }
 
+/// Merge against the latest locked list, never a possibly stale preview/cache.
+nostril_account_merge_follows := proc(remote: Str) returns Str {
+    if active_directory.len() == 0 { return "Select a persistent account before merging follows." }
+    if !nostril_follows_valid(remote, active_pubkey) { return "The fetched list is invalid or belongs to another account." }
+    mut code : I32 = 0
+    ref handle : Dynamic = nostril_store_lock(active_directory.c_str, code)
+    if handle.is_null() { return storage_error("follow-list lock", code) }
+    mut previous := ""
+    error := read_follows(handle, active_pubkey, previous)
+    if error.len() > 0 { nostril_store_unlock(handle); return error }
+    event := nostril_merge_follows(active_secret, previous, remote, nostril_now())
+    if event.len() == 0 {
+        nostril_store_unlock(handle)
+        return "Cannot merge follows: invalid list, 512-tag/64-KiB limit, or timestamp overflow. No partial merge was saved."
+    }
+    if event != previous { code = nostril_store_write(handle, "follows.json".c_str, event, false) }
+    nostril_store_unlock(handle)
+    if code != 0 { return storage_error("write merged follow list", code) }
+    active_follows = nostril_follows_keys(event, active_pubkey)
+    active_follows_event = event.clone()
+    active_petnames = nostril_follows_petnames(event, active_pubkey)
+    return ""
+}
+
 nostril_account_subscription := proc() returns Str {
     noop_proc()
     if active_pubkey.len() == 0 { panic("no active account") }

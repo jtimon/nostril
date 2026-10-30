@@ -326,6 +326,14 @@ main := proc(args: ..Str) {
                 if error.len() > 0 { notice = error.clone() }
                 else { notice = ""; scroll = 0 }
             }
+            if clicked && gui_hit(width - 152, 116, 140, 24) && session.follows_status() == "ready" {
+                error := session.merge_follows()
+                if error.len() > 0 { notice = error.clone() }
+                else {
+                    timeline_scroll = 0
+                    notice = "Merged locally; existing follows and names kept. Review remaining name warnings. Not published."
+                }
+            }
         }
         button_hover := gui_hit(button_x, field_y, button_w, field_h)
         submit := IsKeyPressed(257) || (button_hover && IsMouseButtonPressed(0))
@@ -503,11 +511,16 @@ main := proc(args: ..Str) {
                 DrawText(hint.c_str, margin, 212, 12, muted)
                 DrawText("This name stays on this device; it is not a public profile name.".c_str, margin, 238, 12, muted)
             } else {
-                DrawText("Relay follows: preview only".c_str, margin, 92, 17, text)
+                DrawText("Relay follows".c_str, margin, 92, 17, text)
                 DrawRectangle(width - 152, 88, 140, 24, field)
                 DrawText("Fetch again".c_str, width - 140, 94, 14, text)
-                DrawText("Local follows and petnames are not changed.".c_str, margin, 118, 12, muted)
                 state := session.follows_status()
+                merge_hint := gui_fitting_head("Merge adds follows and keeps local names.", content_w - 152, 12)
+                DrawText(merge_hint.c_str, margin, 118, 12, muted)
+                mut merge_color := border
+                if state == "ready" { merge_color = action }
+                DrawRectangle(width - 152, 116, 140, 24, merge_color)
+                DrawText("Merge follows".c_str, width - 142, 122, 14, text)
                 mut explanation := "Fetching the active account's signed list..."
                 if state == "empty" { explanation = "No follow list returned by this relay." }
                 else if state.starts_with("error:") { explanation = gui_status_text(state) }

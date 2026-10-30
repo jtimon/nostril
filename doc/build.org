@@ -100,7 +100,7 @@ directory is reserved for reference repositories and is preserved.
 The optional X11 test creates a persistent test account in a private HOME,
 loads it through TilVm, types heap-owned composer text, clicks Send, checks that
 the composer is cleared, submits another note with Enter, and closes the GUI.
-It also checks Unicode/grapheme editing, identity controls, follow-list preview
+It also checks Unicode/grapheme editing, identity controls, follow preview/merge
 and account creation across restart. It uses the independent Python loopback
 fixture and never contacts a public relay. It requires Xvfb, =xwininfo=,
 =xmodmap= and X11/XTest libraries in addition to the

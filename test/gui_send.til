@@ -118,7 +118,8 @@ main := proc(args: ..Str) {
     port_file := format(home, "/relay.port")
     secret_file := File.readfile(format(home, "/.config/nostril/accounts/", pubkey, "/secret.key"))
     secret := secret_file.trim().clone()
-    remote_tags := format("[[\"p\",\"", second, "\",\"\",\"relay_alice\"]]")
+    added_key := "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+    remote_tags := format("[[\"p\",\"", second, "\",\"\",\"relay_alice\"],[\"p\",\"", added_key, "\",\"wss://hint\",\"friend\"]]")
     digest := crypto.sha256_str(format("[0,\"", pubkey, "\",1700008000,3,", remote_tags, ",\"\"]"))
     signature := crypto.schnorr_sign(U256.from_hex(secret), digest, U256())!
     File.writefile(preview_file, format("{\"id\":\"", digest.to_hex(), "\",\"pubkey\":\"", pubkey,
@@ -225,7 +226,7 @@ main := proc(args: ..Str) {
     for character : I8 in "alice" { key(display, character.cast(U8).cast(UPtr)) }
     key(display, 0xff0d); sleep_ms(150)
     first_path := format(home, "/.config/nostril/accounts/", pubkey, "/follows.json")
-    first_follows := File.readfile(first_path)
+    mut first_follows := File.readfile(first_path)
     assert(nostril_follows_valid(first_follows, pubkey) && first_follows.contains(second))
     assert(!first_follows.contains("npub") && !first_follows.contains("nostr:"))
     assert(nostril_follows_petname(first_follows, pubkey, second) == "alice")
@@ -238,10 +239,22 @@ main := proc(args: ..Str) {
     sleep_ms(300)
     assert(!region_matches(display, window, 22, 158, local_row))
     assert(File.readfile(first_path) == first_follows)
+    click(display, window, width.cast(I32) - 80, 128)
+    merged_follows := File.readfile(first_path)
+    assert(nostril_follows_valid(merged_follows, pubkey) && merged_follows.contains(added_key))
+    assert(nostril_follows_petname(merged_follows, pubkey, second) == "alice")
+    assert(nostril_follows_petname(merged_follows, pubkey, added_key) == "friend")
+    click(display, window, width.cast(I32) - 80, 128)
+    assert(File.readfile(first_path) == merged_follows)
+    assert(!File.exists(format(port_file, ".published-follows")))
     click(display, window, width.cast(I32) - 150, 24)
     assert(region_matches(display, window, 22, 158, local_row))
     assert(nostril_follows_petname(File.readfile(first_path), pubkey, second) == "alice")
     XDestroyImage(local_row)
+    // Keep the existing identity-editor checks focused on their original row.
+    click(display, window, width.cast(I32) - 50, 214)
+    first_follows = File.readfile(first_path)
+    assert(!first_follows.contains(added_key) && nostril_follows_petname(first_follows, pubkey, second) == "alice")
     click(display, window, width.cast(I32) - 150, 24)
     for character : I8 in "discard this draft" { key(display, character.cast(U8).cast(UPtr)) }
     assert(!composer_is_empty(display, window, height, empty))
@@ -367,5 +380,5 @@ main := proc(args: ..Str) {
     fixture_status := fixture.wait()
     if fixture_status != 0 { panic("follow preview fixture failed: ", fixture.err()) }
     File.remove_tree(home)
-    println("GUI Unicode, sending, follow preview, identity controls and account creation/restart passed")
+    println("GUI Unicode, sending, follow preview/merge, identity controls and account creation/restart passed")
 }

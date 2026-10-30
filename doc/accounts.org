@@ -103,11 +103,12 @@ timestamp, the currently loaded local list's timestamp, remote-only/local-only
 keys, petname differences and name warnings. Scroll long comparisons with the
 mouse wheel. =Fetch again= starts a new query; =Back= returns to local follows.
 
-This is a read-only comparison. It does not import/remove follows, assign relay
-petnames locally, rewrite configuration, or publish anything. A local edit made
+Fetching and viewing are read-only. They do not import/remove follows, assign
+relay petnames locally, rewrite configuration, or publish anything. A local edit made
 while the preview is retained recomputes the comparison against the loaded
 account snapshot. Changes from other processes still need the usual reload.
-Merge/replacement and follow-list publication are subsequent work.
+Only the explicit =Merge follows= action writes local data, using the rules below.
+List replacement/removal and follow-list publication are separate work.
 
 The query requests kind 3 by the active public key with =limit:1=, alongside the
 note subscription on the same WebSocket connection. It verifies the event ID,
@@ -130,6 +131,54 @@ outcomes. Partial results before EOSE are not exposed, and a failed query does
 not become an empty list to adopt. Switching/creating accounts discards query
 and preview state. The local IPC harness and ephemeral accounts do not offer
 this fetch operation; choose a persistent account and WebSocket relay first.
+
+*** Merge fetched follows locally
+
+After a query completes successfully, click =Merge follows= in the comparison.
+The merge:
+
+- Retains every existing local follow, including keys absent from the relay list.
+- Retains existing local petnames, even if the relay uses different names.
+- Appends remote-only keys in their relay-list order, once per key.
+- Adopts a remote petname for an unnamed key only when the name is valid,
+  unambiguous within the remote list, and unused locally (case-sensitive).
+- Adds keys with unusable/conflicting names without assigning those names.
+  Remaining name warnings/differences stay visible for manual editing via
+  =Back → Following → Name=.
+
+Existing raw local name assignments are protected even if ambiguous or outside
+the supported petname spelling. They are not automatically repaired or freed for
+reuse. The preview flags conflicts against those raw assignments too.
+An empty/cleared local name is considered unnamed and can receive an eligible
+remote name. Likewise, a key recently unfollowed locally can be added back if it
+is still present in the explicitly merged relay list; this operation is a union,
+not an unfollow/clear history resolver.
+
+Local tag order, relay hints, trailing tag fields, unrelated tags and event
+content are preserved. New keys take the first corresponding remote p tag's
+relay hint/extra fields, but unsafe or conflicting petnames are cleared. Remote
+non-p tags and event content are not imported. Relay hints remain metadata and
+do not change the configured endpoint.
+
+The account owner locks and rereads =follows.json= before computing the union;
+it does not merge against a stale preview/cache. Concurrent local additions and
+nonempty name assignments therefore survive, and concurrent merges cannot assign
+the same name to different keys. A changed list is signed with the active key and
+a timestamp newer than both input lists, then atomically saved. A no-op merge
+keeps the original event, signature and timestamp, with no file rewrite. The feed
+immediately refreshes its subscription/history and the comparison recomputes
+against the saved snapshot.
+
+The 512-p-tag and 64-KiB storage limits apply to the complete result. Exceeding
+either bound, invalid input, local read errors or timestamp overflow fail the
+whole merge; no partial union is saved. Write failures preserve the active cache;
+the usual post-rename directory-sync caveat below also applies to merges.
+Account identity is rechecked at the native boundary, so a snapshot from a
+different account cannot be merged. Empty/failed/incomplete queries do not enable
+this action; a valid signed empty remote list simply retains existing follows.
+
+Merging saves locally only. It never publishes a kind-3 event. Publication will
+be a separate action, including its implications for exposing petnames.
 
 *** Headless follow edits
 
@@ -288,8 +337,8 @@ Loading checks its signature, ID, kind, author, and p-tag encodings. Adding a
 follow appends it without duplicates; removing one retains unrelated tags and
 existing relay hints/petnames. Edits advance the event timestamp even if the
 clock has not advanced. Local changes are not automatically published to relays.
-NIP-02 relay fetching is available as a read-only preview; import/merge and
-publication remain separate steps.
+NIP-02 relay fetching is available as a preview with an explicit conservative
+local merge; publication remains a separate step.
 
 All reads/edits lock the account directory's lock file. Follow edits reread the
 latest event while locked, write a new 0600 temporary file, fsync it, rename it
@@ -317,7 +366,7 @@ transport handles, timeline and retry queue, with explicit open/close lifetime.
 The account owner also retains the loaded signed follow event, exposed as an
 owned copy by =nostril_account_follows_event()= (empty only for no stored event).
 It is updated alongside the keys/petnames only after validated load or successful
-edit; query results never replace it. =src/follow_preview.til= owns comparison
+edit/merge; query reception alone never replaces it. =src/follow_preview.til= owns comparison
 rows and local-snapshot metadata, while =AccountFeed= owns the remote snapshot
 and clears it on account-session teardown.
 
@@ -329,6 +378,16 @@ so they cannot introduce row delimiters. Flags identify unusable local/remote
 names or conflicts with another local identity. This is a prototype library/UI
 interface, not a Nostr wire format. =nostril_event_created_at= returns a verified
 timestamp or -1 on invalid input, copying the scalar before parsed fields expire.
+
+=nostril_merge_follows(secret, previous, remote, timestamp)= returns an owned
+signed union (or the unchanged previous event on a no-op); empty reports invalid
+inputs, overflow or result bounds. It preserves the previous event's ownership
+and never consumes the caller's strings. =nostril_account_merge_follows(remote)=
+keeps secret access, locked reread, atomic write and cache adoption in the shared
+native owner, returning empty on success or an owned diagnostic. The GUI uses
+=AccountFeed.merge_follows()= only for a completed current-account query, then
+refreshes the feed and preview. These are prototype library/host APIs, not new
+Nostr messages or a generic list replacement operation.
 
 The generated bridge exposes =nostril_accounts_load(root)= (merge catalog after
 init, owned error or empty) and =nostril_account_create_named(root, name)=
@@ -404,5 +463,8 @@ Name/Save/Clear and verify immediate author-label changes using captured pixels.
 The independent =test/follows_fixture.py= covers finite NIP-02 queries, invalid
 responses, version ordering, stale IDs, timeout/rejection/disconnect, isolation
 from notes and local files, and signed empty versus absent lists. The GUI uses
-that loopback fixture for a real Fetch/Back preview and verifies local names and
-files remain unchanged.
+that loopback fixture for Fetch/Back without writes and an explicit Merge that
+adds a key, preserves the existing name and is idempotent. Merge tests also cover
+local metadata/content, invalid/ambiguous/colliding names, both result bounds,
+timestamp ordering/overflow, stale-cache rereads, concurrent merges and storage
+failure preservation. The fixture checks no follow-list publication occurred.
