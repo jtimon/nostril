@@ -13,7 +13,14 @@ main := proc(args: ..Str) {
     nostril_nng_check(nng_pair0_open(socket), "open client socket")
     nostril_nng_configure(socket)
     mut dialer := nng_dialer(id = 0)
-    nostril_nng_check(nng_dial(socket, endpoint.c_str, dialer, 0), "dial")
+    status := nng_dial(socket, endpoint.c_str, dialer, 0)
+    if status != 0 {
+        nostril_nng_close(socket)
+        eprint_single(format("Cannot connect to ", endpoint, ": ",
+            nostril_nng_read_cstr(nng_strerror(status)),
+            "\nStart ./bin/nostril-relay without --live on the same endpoint first.\n"))
+        exit(1)
+    }
 
     nostril_nng_send(socket, NOSTRIL_LOCAL_REQUEST)
     println("sent: ", NOSTRIL_LOCAL_REQUEST)

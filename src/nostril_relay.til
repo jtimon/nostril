@@ -37,12 +37,14 @@ main := proc(args: ..Str) {
 
     mut socket := nng_socket(id = 0)
     nostril_nng_check(nng_pair0_open(socket), "open relay socket")
-    nostril_nng_configure(socket)
     mut listener := nng_listener(id = 0)
     nostril_nng_check(nng_listen(socket, endpoint.c_str, listener, 0), "listen")
     println("nostril-relay listening on ", endpoint)
 
+    // This is a one-shot manual harness. Wait for the first request before
+    // starting the short protocol timeouts, so a second terminal can join.
     request := nostril_nng_receive(socket)
+    nostril_nng_configure(socket)
     if request != NOSTRIL_LOCAL_REQUEST {
         nostril_nng_close(socket)
         panic("expected local NIP-01 request, received: ", request)

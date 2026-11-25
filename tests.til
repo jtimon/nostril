@@ -1663,18 +1663,26 @@ test_cli_and_relay_processes := test() {
     endpoint := format("ipc://", socket_path)
     if File.exists(socket_path) { File.remove(socket_path) }
 
-    relay := Cmd.new("bin/nostril-relay", endpoint)
+    absent := Cmd.new("timeout", "8", "bin/nostril-cli", endpoint)
+    absent.capture()
+    assert(absent.run() == 1 && absent.err().contains("Start ./bin/nostril-relay without --live"))
+
+    // Bound the test processes, not the real relay's wait for a human to
+    // launch the CLI. Delay past the old three-second idle timeout.
+    relay := Cmd.new("timeout", "20", "bin/nostril-relay", endpoint)
     relay.capture()
     relay.start()
-    sleep_ms(100)
-    client := Cmd.new("bin/nostril-cli", endpoint)
+    deadline := nng_clock() + 5000
+    while !File.exists(socket_path) && !relay.poll() && nng_clock() < deadline { sleep_ms(10) }
+    if !File.exists(socket_path) { panic("CLI relay socket did not appear: ", relay.err()) }
+    sleep_ms(3500)
+    client := Cmd.new("timeout", "8", "bin/nostril-cli", endpoint)
     client.capture()
     client_status := client.run()
     relay_status := relay.wait()
     if File.exists(socket_path) { File.remove(socket_path) }
 
-    assert(client_status == 0)
-    assert(relay_status == 0)
+    if client_status != 0 || relay_status != 0 { panic("CLI/relay exchange failed: ", client.out(), client.err(), relay.out(), relay.err()) }
     client_output := client.out()
     relay_output := relay.out()
     assert(client_output.contains(NOSTRIL_LOCAL_EOSE))
