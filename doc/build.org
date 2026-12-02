@@ -7,6 +7,34 @@
 The generated [[file:til-dependency.org][Til build dependency]] records the compiler used by the
 last successful full build; =make.til= updates it automatically.
 
+** Installed Til addee8925 callable-ABI compatibility checkpoint
+
+=til -v= reported =0.0.1-addee8925= (master
+=addee8925ccc074045519e6ae67025889e3c9967=, including =ae09bd689=). Installed
+interpreter, typer and TilVm source blobs match. Tested the Nostril working
+tree based on =8603fab7c1ad80b6384aa1c043053ee1cab4592d=, including existing
+uncommitted application changes. The full baseline C / USize32 build used the
+matching installed SDK and existing private OpenSSL staging; no application
+source adaptation was needed.
+
+- =./make.til test=: 43/43 interpreted, 43/43 compiled. Canonical ASan host:
+  43/43 with leak detection. The WebSocket transport exercised the native
+  callback, live-session userdata stability, teardown, and connection failure
+  paths. The actual NNG test rejected a targeted send, retained the same
+  message and bytes, and then transferred it on retry to a valid peer.
+- The separate account/init host passed with empty PATH and ASan leak
+  detection. Retained guest callable lifetime, rejection and panic/exit
+  rollback are covered. Prebuilt native dependencies were not separately
+  ASan-instrumented; all transport fixtures were local.
+- The consumed protocol, startup and WebSocket facades return data or
+  handles, not callable values. WebSocket registers a named compiled C ABI
+  callback with libwebsockets. Init gets its callable from guest VM lookup
+  and releases it before deleting the VM. The existing guest callable getter
+  fixture does not cross a compiled-library callable return boundary, so no
+  paired =til interpret= / =til run= test of such a return was applicable.
+
+Logs: =tmp/til-addee8925-{version,nostril-revision,build,tests,tests-asan,account-asan}.log=.
+
 Nostril requires an installed Til whose support tree includes =std/crypto=,
 =vendor/bindings/secp256k1.til=, and both =libsecp256k1.a= and its interpreter
 shared-library twin (=.so=, or =.dll= on Windows; check the compiler with
